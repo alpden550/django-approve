@@ -752,3 +752,56 @@ class TestChangeRequestFieldAdminDeleteRender:
         cr = self._delete_row()
         context = change_admin._payload_context(cr)
         assert context["payload_items"]
+
+
+@pytest.mark.django_db
+class TestDeleteApprovalIntegration:
+    @pytest.fixture
+    def change_admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    @pytest.fixture
+    def registered_widget(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Widget)
+        monkeypatch.setattr("django_approve.signals.registry", reg)
+
+    def test_approving_delete_removes_object_and_marks_row_approved(self, change_admin, registered_widget):
+        maker = mixer.blend("auth.User")
+        checker = mixer.blend("auth.User")
+        widget = Widget.objects.create(name="w", quantity=3)
+        content_type = ContentType.objects.get_for_model(Widget)
+        delete_row = mixer.blend(
+            ChangeRequestField,
+            content_type=content_type,
+            object_id=widget.pk,
+            field_name="",
+            change_type=ChangeTypeChoices.DELETE,
+            old_value=None,
+            new_value=None,
+            payload={"name": "w", "quantity": 3},
+            payload_hash=None,
+            status=S.PENDING,
+            requested_by=maker,
+        )
+        stale_update = mixer.blend(
+            ChangeRequestField,
+            content_type=content_type,
+            object_id=widget.pk,
+            field_name="name",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value="w",
+            new_value="w2",
+            payload=None,
+            payload_hash=None,
+            status=S.PENDING,
+            requested_by=maker,
+        )
+
+        change_admin.approve(_request_as(checker), ChangeRequestField.objects.filter(pk=delete_row.pk))
+
+        assert not Widget.objects.filter(pk=widget.pk).exists()
+        delete_row.refresh_from_db()
+        stale_update.refresh_from_db()
+        assert delete_row.status == S.APPROVED
+        assert stale_update.status == S.DELETED
