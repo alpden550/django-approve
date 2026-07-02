@@ -1,3 +1,4 @@
+from collections import Counter
 from typing import TYPE_CHECKING
 
 from django.contrib import messages
@@ -57,19 +58,27 @@ class ApprovalAdminMixin(_Base):
             return False
         return self._pending_qs(obj).filter(change_type=ChangeTypeChoices.DELETE).exists()
 
-    def _frozen_submit_context(self, obj: Model | None) -> dict[str, bool]:
-        """Submit-row flags that hide the save/delete buttons while `obj` has a pending delete.
+    def _has_pending_updates(self, obj: Model | None) -> bool:
+        if obj is None or obj.pk is None:
+            return False
+        return self._pending_qs(obj).exclude(change_type=ChangeTypeChoices.DELETE).exists()
 
-        Empty when there is no pending delete, so the normal buttons render.
+    def _submit_button_context(self, obj: Model | None) -> dict[str, bool]:
+        """Submit-row flags that hide the buttons the approval rules forbid for `obj`.
+
+        A pending delete freezes the object (no save, no delete); pending field changes
+        block deletion, so only the delete button is hidden. Empty otherwise.
         """
-        if not self._has_pending_delete(obj):
-            return {}
-        return {
-            "show_save": False,
-            "show_save_and_continue": False,
-            "show_save_and_add_another": False,
-            "show_delete": False,
-        }
+        if self._has_pending_delete(obj):
+            return {
+                "show_save": False,
+                "show_save_and_continue": False,
+                "show_save_and_add_another": False,
+                "show_delete": False,
+            }
+        if self._has_pending_updates(obj):
+            return {"show_delete": False}
+        return {}
 
     def get_readonly_fields(self, request, obj=None):
         readonly = list(super().get_readonly_fields(request, obj))
@@ -214,6 +223,13 @@ class ApprovalAdminMixin(_Base):
             return
 
         request._approval_diverted = True
+        if self._has_pending_updates(obj):
+            self.message_user(
+                request,
+                "Cannot delete: this object has field changes awaiting approval.",
+                level=messages.WARNING,
+            )
+            return
         if self._create_delete_request(request, obj):
             self.message_user(request, f"Submitted for approval (delete): {obj.__class__.__name__}")
         else:
@@ -244,19 +260,22 @@ class ApprovalAdminMixin(_Base):
             return delete_selected(self, request, queryset)
 
         request._approval_diverted = True
-        submitted = 0
-        skipped = 0
-        for obj in queryset:
-            if self._create_delete_request(request, obj):
-                submitted += 1
-            else:
-                skipped += 1
+        outcomes = Counter(self._file_bulk_delete(request, obj) for obj in queryset)
 
-        message = f"Submitted {submitted} for deletion approval"
-        if skipped:
-            message += f"; skipped {skipped} (already pending)"
+        message = f"Submitted {outcomes['submitted']} for deletion approval"
+        if outcomes["skipped"]:
+            message += f"; skipped {outcomes['skipped']} (already pending)"
+        if outcomes["blocked"]:
+            message += f"; blocked {outcomes['blocked']} (field changes awaiting approval)"
         self.message_user(request, message)
         return None
+
+    def _file_bulk_delete(self, request, obj) -> str:
+        if self._has_pending_updates(obj):
+            return "blocked"
+        if self._create_delete_request(request, obj):
+            return "submitted"
+        return "skipped"
 
     _DELETE_ACTION_DESCRIPTION = "Delete selected (requires approval)"
 
@@ -296,5 +315,5 @@ class ApprovalAdminMixin(_Base):
             self._pending_qs(obj).exclude(change_type=ChangeTypeChoices.DELETE),
         )
         extra_context["approval_pending_delete"] = self._has_pending_delete(obj)
-        extra_context.update(self._frozen_submit_context(obj))
+        extra_context.update(self._submit_button_context(obj))
         return super().change_view(request, object_id, form_url, extra_context)

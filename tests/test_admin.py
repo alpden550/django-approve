@@ -577,6 +577,28 @@ class TestApprovalAdminMixinDeleteSingle:
         assert any("already awaiting approval" in str(m).lower() for m in warnings)
 
     @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
+    def test_delete_blocked_when_pending_update_exists(self, widget_admin, tracked_widget, maker):
+        widget = Widget.objects.create(name="w", quantity=3)
+        ChangeRequestField.objects.create(
+            content_type=ContentType.objects.get_for_model(Widget),
+            object_id=widget.pk,
+            field_name="name",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value="w",
+            new_value="w2",
+            status=S.PENDING,
+            requested_by=maker,
+        )
+        request = _request_as(maker)
+
+        widget_admin.delete_model(request, widget)
+
+        assert Widget.objects.filter(pk=widget.pk).exists()
+        assert not ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.DELETE).exists()
+        warnings = [str(m.message) for m in request._messages]
+        assert any("field changes awaiting approval" in m for m in warnings)
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_response_delete_redirects_to_changelist_when_diverted(self, widget_admin, tracked_widget, maker):
         request = _request_as(maker)
         request._approval_diverted = True
@@ -636,6 +658,30 @@ class TestApprovalAdminMixinDeleteBulk:
         assert ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.DELETE).count() == 1
         messages_sent = [str(m.message) for m in request._messages]
         assert any("skipped 1" in m for m in messages_sent)
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
+    def test_bulk_blocks_objects_with_pending_updates(self, widget_admin, tracked_widget, maker):
+        clean = Widget.objects.create(name="a", quantity=1)
+        dirty = Widget.objects.create(name="b", quantity=2)
+        ChangeRequestField.objects.create(
+            content_type=ContentType.objects.get_for_model(Widget),
+            object_id=dirty.pk,
+            field_name="name",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value="b",
+            new_value="b2",
+            status=S.PENDING,
+            requested_by=maker,
+        )
+        request = _post_request(maker, {"post": "yes"})
+
+        widget_admin._delete_selected_for_approval(request, Widget.objects.all())
+
+        delete_rows = ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.DELETE)
+        assert delete_rows.count() == 1
+        assert delete_rows.first().object_id == clean.pk
+        messages_sent = [str(m.message) for m in request._messages]
+        assert any("blocked 1" in m for m in messages_sent)
 
     @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_get_actions_replaces_delete_selected_when_tracked(self, widget_admin, tracked_widget, maker):
@@ -700,7 +746,7 @@ class TestApprovalAdminMixinDeleteFreeze:
         sample = mixer.blend(Sample, amount=OLD_AMOUNT)
         self._pending_delete(sample, maker)
 
-        ctx = sample_admin._frozen_submit_context(sample)
+        ctx = sample_admin._submit_button_context(sample)
 
         assert ctx == {
             "show_save": False,
@@ -709,10 +755,28 @@ class TestApprovalAdminMixinDeleteFreeze:
             "show_delete": False,
         }
 
-    def test_no_pending_delete_keeps_submit_buttons(self, sample_admin, maker):
+    def test_pending_update_hides_only_delete_button(self, sample_admin, maker):
+        sample = mixer.blend(Sample, amount=OLD_AMOUNT)
+        mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="amount",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=OLD_AMOUNT,
+            new_value=NEW_AMOUNT,
+            payload=None,
+            payload_hash=None,
+            status=S.PENDING,
+            requested_by=maker,
+        )
+
+        assert sample_admin._submit_button_context(sample) == {"show_delete": False}
+
+    def test_no_pending_keeps_submit_buttons(self, sample_admin, maker):
         sample = mixer.blend(Sample, amount=OLD_AMOUNT)
 
-        assert sample_admin._frozen_submit_context(sample) == {}
+        assert sample_admin._submit_button_context(sample) == {}
 
 
 @pytest.mark.django_db
