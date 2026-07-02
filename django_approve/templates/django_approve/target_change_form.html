@@ -11,28 +11,34 @@
     </div>
   {% endif %}
   {% if approval_pending %}
-    <div class="module" style="margin-bottom:16px; border:1px solid #f0c36d; background:#fcf8e3; padding:10px 14px;">
-      <h2 style="margin-top:0;">Pending approval</h2>
-      <table style="width:100%;">
+    <div style="margin-bottom:16px; padding:14px 16px; border:1px solid #ffe08a; border-left:4px solid #f0ad4e; border-radius:8px; background:#fff9e6; color:#664d03;">
+      <div style="display:flex; align-items:flex-start; gap:12px;">
+        <span style="font-size:20px; line-height:1.3;">⏳</span>
+        <div>
+          <div style="font-weight:600; font-size:15px; margin-bottom:2px;">Pending approval</div>
+          <div style="font-size:13px; opacity:0.85;">These field changes are awaiting a reviewer's approval. Listed fields are locked, and the object cannot be deleted until each request is approved or rejected.</div>
+        </div>
+      </div>
+      <table style="width:100%; margin-top:12px; border-collapse:collapse;">
         <thead>
           <tr>
-            <th style="text-align:left;">Field</th>
-            <th style="text-align:left;">Current → Requested</th>
-            <th style="text-align:left;">Status</th>
-            <th style="text-align:left;">Requested by</th>
+            <th style="text-align:left; padding:6px 8px; border-bottom:1px solid #f0d98a;">Field</th>
+            <th style="text-align:left; padding:6px 8px; border-bottom:1px solid #f0d98a;">Current → Requested</th>
+            <th style="text-align:left; padding:6px 8px; border-bottom:1px solid #f0d98a;">Status</th>
+            <th style="text-align:left; padding:6px 8px; border-bottom:1px solid #f0d98a;">Requested by</th>
           </tr>
         </thead>
         <tbody>
           {% for cr in approval_pending %}
             <tr>
-              <td>{{ cr.field_name }}</td>
-              <td>
-                <span style="color:#999;">{{ cr.old_value|default:"—" }}</span>
+              <td style="padding:6px 8px;">{{ cr.field_name }}</td>
+              <td style="padding:6px 8px;">
+                <span style="opacity:0.6;">{{ cr.old_value|default:"—" }}</span>
                 &nbsp;→&nbsp;
                 <strong>{{ cr.new_value|default:"—" }}</strong>
               </td>
-              <td>{{ cr.get_status_display }}</td>
-              <td>{{ cr.requested_by|default:"—" }}</td>
+              <td style="padding:6px 8px;">{{ cr.get_status_display }}</td>
+              <td style="padding:6px 8px;">{{ cr.requested_by|default:"—" }}</td>
             </tr>
           {% endfor %}
         </tbody>
