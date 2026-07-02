@@ -1,10 +1,14 @@
-<div class="module dja-payload dja-payload--create">
-  <h2 class="dja-payload__title">New {{ model }} — will be created when approved</h2>
+<div class="module dja-payload {% if is_delete %}dja-payload--delete{% else %}dja-payload--create{% endif %}">
+  {% if is_delete %}
+    <h2 class="dja-payload__title">{{ model }} — will be deleted when approved</h2>
+  {% else %}
+    <h2 class="dja-payload__title">New {{ model }} — will be created when approved</h2>
+  {% endif %}
   <table>
     <thead>
       <tr>
         <th>Field</th>
-        <th>Requested value</th>
+        <th>{% if is_delete %}Current value{% else %}Requested value{% endif %}</th>
       </tr>
     </thead>
     <tbody>

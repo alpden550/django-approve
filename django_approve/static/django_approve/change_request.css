@@ -3,6 +3,10 @@
   border-left: 4px solid #4c9a52;
 }
 
+.dja-payload--delete {
+  border-left-color: #dc3545;
+}
+
 .dja-payload table {
   width: 100%;
   border-collapse: collapse;
@@ -36,4 +40,9 @@
 .dja-payload code {
   font-size: 13px;
   word-break: break-word;
+}
+
+.dja-payload--delete .dja-payload__title {
+  background: #dc3545;
+  color: #fff;
 }

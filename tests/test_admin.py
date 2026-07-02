@@ -695,3 +695,42 @@ class TestApprovalAdminMixinDeleteFreeze:
         assert sample_admin._has_pending_delete(sample) is False
         self._pending_delete(sample, maker)
         assert sample_admin._has_pending_delete(sample) is True
+
+
+@pytest.mark.django_db
+class TestChangeRequestFieldAdminDeleteRender:
+    @pytest.fixture
+    def change_admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    def _delete_row(self):
+        widget = Widget.objects.create(name="w", quantity=3)
+        return mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Widget),
+            object_id=widget.pk,
+            field_name="",
+            change_type=ChangeTypeChoices.DELETE,
+            old_value=None,
+            new_value=None,
+            payload={"name": "w", "quantity": 3},
+            payload_hash=None,
+            status=S.PENDING,
+        )
+
+    def test_summary_marks_delete_with_minus(self, change_admin):
+        cr = self._delete_row()
+        summary = change_admin.summary(cr)
+        assert summary.startswith("− ")  # noqa: RUF001
+        assert "name=w" in summary
+
+    def test_fieldsets_for_delete_include_payload(self, change_admin):
+        cr = self._delete_row()
+        fieldsets = change_admin.get_fieldsets(_request_as(mixer.blend("auth.User")), cr)
+        flat = {name for _, opts in fieldsets for name in opts["fields"]}
+        assert "payload" in flat
+
+    def test_payload_context_populated_for_delete(self, change_admin):
+        cr = self._delete_row()
+        context = change_admin._payload_context(cr)
+        assert context["payload_items"]

@@ -57,6 +57,25 @@ class ApprovalAdminMixin(_Base):
             return False
         return self._pending_qs(obj).filter(change_type=ChangeTypeChoices.DELETE).exists()
 
+    def _frozen_submit_context(self, obj: Model | None) -> dict[str, bool]:
+        """Flags that hide the save/delete buttons while an object is frozen for deletion.
+
+        Args:
+            obj: The object shown on the change form, or None on the add form.
+
+        Returns:
+            A mapping of admin submit-row context flags all set to False when the object
+            has a pending deletion, or an empty mapping when it does not.
+        """
+        if not self._has_pending_delete(obj):
+            return {}
+        return {
+            "show_save": False,
+            "show_save_and_continue": False,
+            "show_save_and_add_another": False,
+            "show_delete": False,
+        }
+
     def get_readonly_fields(self, request, obj=None):
         readonly = list(super().get_readonly_fields(request, obj))
         if self._has_pending_delete(obj):
@@ -285,4 +304,5 @@ class ApprovalAdminMixin(_Base):
             self._pending_qs(obj).exclude(change_type=ChangeTypeChoices.DELETE),
         )
         extra_context["approval_pending_delete"] = self._has_pending_delete(obj)
+        extra_context.update(self._frozen_submit_context(obj))
         return super().change_view(request, object_id, form_url, extra_context)

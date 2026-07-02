@@ -56,8 +56,10 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
     def get_queryset(self, request: HttpRequest) -> QuerySet[ChangeRequestField]:
         return super().get_queryset(request).prefetch_related("target")
 
+    _PAYLOAD_CHANGE_TYPES = (ChangeTypeChoices.CREATE, ChangeTypeChoices.DELETE)
+
     def get_fieldsets(self, request, obj=None):
-        if obj is not None and obj.change_type == ChangeTypeChoices.CREATE:
+        if obj is not None and obj.change_type in self._PAYLOAD_CHANGE_TYPES:
             return (
                 (None, {"fields": ("status",)}),
                 ("Request", {"fields": self._META_FIELDS}),
@@ -70,10 +72,14 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
     @staticmethod
     def _payload_context(obj: ChangeRequestField | None) -> dict[str, object]:
-        if obj is None or obj.change_type != ChangeTypeChoices.CREATE or not obj.payload:
+        if obj is None or obj.change_type not in ChangeRequestFieldAdmin._PAYLOAD_CHANGE_TYPES or not obj.payload:
             return {}
         model = obj.content_type.name if obj.content_type else "object"
-        return {"payload_items": list(obj.payload.items()), "payload_model": model}
+        return {
+            "payload_items": list(obj.payload.items()),
+            "payload_model": model,
+            "payload_is_delete": obj.change_type == ChangeTypeChoices.DELETE,
+        }
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
         extra_context = {**(extra_context or {}), **self._payload_context(self.get_object(request, object_id))}
@@ -111,13 +117,18 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
     _SUMMARY_MAX_LEN = 80
 
+    def _payload_summary(self, obj: ChangeRequestField, sign: str) -> str:
+        model = obj.content_type.name if obj.content_type else "?"
+        items = ", ".join(f"{name}={value}" for name, value in (obj.payload or {}).items())
+        text = f"{sign} {model} ({items})"
+        return text if len(text) <= self._SUMMARY_MAX_LEN else f"{text[: self._SUMMARY_MAX_LEN - 3]}…"
+
     @admin.display(description="Summary")
     def summary(self, obj: ChangeRequestField) -> str:
         if obj.change_type == ChangeTypeChoices.CREATE:
-            model = obj.content_type.name if obj.content_type else "?"
-            items = ", ".join(f"{name}={value}" for name, value in (obj.payload or {}).items())
-            text = f"+ {model} ({items})"
-            return text if len(text) <= self._SUMMARY_MAX_LEN else f"{text[: self._SUMMARY_MAX_LEN - 3]}…"
+            return self._payload_summary(obj, "+")
+        if obj.change_type == ChangeTypeChoices.DELETE:
+            return self._payload_summary(obj, "−")  # noqa: RUF001
         return f"{obj.field_name}: {obj.old_value} → {obj.new_value}"
 
     def get_form(self, request, obj=None, change=False, **kwargs):  # noqa: FBT002

@@ -2,9 +2,12 @@
 
 {% block content %}
   {% if approval_pending_delete %}
-    <div class="module" style="margin-bottom:16px; border:1px solid #dc3545; background:#f8d7da; padding:10px 14px;">
-      <h2 style="margin-top:0; color:#dc3545;">⚠ Pending deletion</h2>
-      <p style="margin:0;">This object is marked for deletion and is awaiting approval. Editing is disabled until it is approved or rejected.</p>
+    <div style="display:flex; align-items:flex-start; gap:12px; margin-bottom:16px; padding:14px 16px; border:1px solid #f5c2c7; border-left:4px solid #dc3545; border-radius:8px; background:#fdf2f3; color:#842029;">
+      <span style="font-size:20px; line-height:1.3;">🗑️</span>
+      <div>
+        <div style="font-weight:600; font-size:15px; margin-bottom:2px;">Pending deletion</div>
+        <div style="font-size:13px; opacity:0.85;">This object is marked for deletion and is awaiting approval. Editing is disabled until the request is approved or rejected.</div>
+      </div>
     </div>
   {% endif %}
   {% if approval_pending %}

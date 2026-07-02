@@ -2,7 +2,7 @@
 
 {% block content %}
   {% if payload_items %}
-    {% include "django_approve/payload_table.html" with items=payload_items model=payload_model %}
+    {% include "django_approve/payload_table.html" with items=payload_items model=payload_model is_delete=payload_is_delete %}
   {% endif %}
   {{ block.super }}
 {% endblock %}
