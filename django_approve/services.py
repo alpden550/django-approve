@@ -97,8 +97,19 @@ def apply_create(change_request: ChangeRequestField, reviewer: AbstractBaseUser)
     change_request.save(update_fields=["object_id", "updated"])
 
 
+@transaction.atomic
+def apply_delete(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> None:
+    _guard(change_request, reviewer)
+
+    target_cls = change_request.content_type.model_class()  # pyrefly: ignore [missing-attribute]
+    obj = _lock_target(target_cls, change_request.object_id, "")
+    obj.delete()
+
+
 def apply_change(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> None:
     if change_request.change_type == ChangeTypeChoices.CREATE:
         apply_create(change_request, reviewer)
+    elif change_request.change_type == ChangeTypeChoices.DELETE:
+        apply_delete(change_request, reviewer)
     else:
         apply_field(change_request, reviewer)
