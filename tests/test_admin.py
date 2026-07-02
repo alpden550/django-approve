@@ -696,6 +696,24 @@ class TestApprovalAdminMixinDeleteFreeze:
         self._pending_delete(sample, maker)
         assert sample_admin._has_pending_delete(sample) is True
 
+    def test_pending_delete_hides_submit_buttons(self, sample_admin, maker):
+        sample = mixer.blend(Sample, amount=OLD_AMOUNT)
+        self._pending_delete(sample, maker)
+
+        ctx = sample_admin._frozen_submit_context(sample)
+
+        assert ctx == {
+            "show_save": False,
+            "show_save_and_continue": False,
+            "show_save_and_add_another": False,
+            "show_delete": False,
+        }
+
+    def test_no_pending_delete_keeps_submit_buttons(self, sample_admin, maker):
+        sample = mixer.blend(Sample, amount=OLD_AMOUNT)
+
+        assert sample_admin._frozen_submit_context(sample) == {}
+
 
 @pytest.mark.django_db
 class TestChangeRequestFieldAdminDeleteRender:
