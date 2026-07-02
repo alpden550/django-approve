@@ -52,8 +52,21 @@ class ApprovalAdminMixin(_Base):
     def _locked_fields(self, obj: Model | None) -> set[str]:
         return set(self._pending_qs(obj).values_list("field_name", flat=True))
 
+    def _has_pending_delete(self, obj: Model | None) -> bool:
+        if obj is None or obj.pk is None:
+            return False
+        return self._pending_qs(obj).filter(change_type=ChangeTypeChoices.DELETE).exists()
+
     def get_readonly_fields(self, request, obj=None):
         readonly = list(super().get_readonly_fields(request, obj))
+        if self._has_pending_delete(obj):
+            frozen = [
+                field.name
+                for field in obj.__class__._meta.concrete_fields
+                if field.editable and not field.primary_key
+            ]
+            readonly += [name for name in frozen if name not in readonly]
+            return tuple(readonly)
         readonly += [name for name in sorted(self._locked_fields(obj)) if name not in readonly]
         return tuple(readonly)
 
@@ -267,7 +280,9 @@ class ApprovalAdminMixin(_Base):
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
         extra_context = extra_context or {}
+        obj = self.get_object(request, object_id)
         extra_context["approval_pending"] = list(
-            self._pending_qs(self.get_object(request, object_id)),
+            self._pending_qs(obj).exclude(change_type=ChangeTypeChoices.DELETE),
         )
+        extra_context["approval_pending_delete"] = self._has_pending_delete(obj)
         return super().change_view(request, object_id, form_url, extra_context)

@@ -646,3 +646,52 @@ class TestApprovalAdminMixinDeleteBulk:
     def test_get_actions_keeps_default_when_flag_off(self, widget_admin, tracked_widget, maker):
         actions = widget_admin.get_actions(_request_as(maker))
         assert actions["delete_selected"][0].__name__ != "_delete_selected_for_approval"
+
+
+@pytest.mark.django_db
+class TestApprovalAdminMixinDeleteFreeze:
+    @pytest.fixture
+    def sample_admin(self):
+        return SampleAdmin(Sample, AdminSite())
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    def _pending_delete(self, sample, maker):
+        return mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="",
+            change_type=ChangeTypeChoices.DELETE,
+            old_value=None,
+            new_value=None,
+            payload={"amount": sample.amount},
+            payload_hash=None,
+            status=S.PENDING,
+            requested_by=maker,
+        )
+
+    def test_pending_delete_freezes_all_editable_fields(self, sample_admin, maker):
+        sample = mixer.blend(Sample, amount=OLD_AMOUNT)
+        self._pending_delete(sample, maker)
+
+        readonly = sample_admin.get_readonly_fields(_request_as(maker), sample)
+
+        assert "amount" in readonly
+        assert "name" in readonly
+        assert "owner" in readonly
+
+    def test_no_pending_delete_does_not_freeze(self, sample_admin, maker):
+        sample = mixer.blend(Sample, amount=OLD_AMOUNT)
+
+        readonly = sample_admin.get_readonly_fields(_request_as(maker), sample)
+
+        assert "name" not in readonly
+
+    def test_has_pending_delete_flag(self, sample_admin, maker):
+        sample = mixer.blend(Sample, amount=OLD_AMOUNT)
+        assert sample_admin._has_pending_delete(sample) is False
+        self._pending_delete(sample, maker)
+        assert sample_admin._has_pending_delete(sample) is True

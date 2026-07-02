@@ -1,6 +1,12 @@
 {% extends "admin/change_form.html" %}
 
 {% block content %}
+  {% if approval_pending_delete %}
+    <div class="module" style="margin-bottom:16px; border:1px solid #dc3545; background:#f8d7da; padding:10px 14px;">
+      <h2 style="margin-top:0; color:#dc3545;">⚠ Pending deletion</h2>
+      <p style="margin:0;">This object is marked for deletion and is awaiting approval. Editing is disabled until it is approved or rejected.</p>
+    </div>
+  {% endif %}
   {% if approval_pending %}
     <div class="module" style="margin-bottom:16px; border:1px solid #f0c36d; background:#fcf8e3; padding:10px 14px;">
       <h2 style="margin-top:0;">Pending approval</h2>
