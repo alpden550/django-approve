@@ -283,6 +283,13 @@ any tracked field) the primary key, non-editable, and `auto_now` /
 </details>
 
 <details>
+<summary>Update approval: reviewing a pending field change</summary>
+
+![Pending field-update request shown as a current → requested diff card](docs/screenshots/change_request.png)
+
+</details>
+
+<details>
 <summary>Delete approval: frozen object awaiting deletion</summary>
 
 ![Object marked for deletion with all fields read-only and buttons hidden](docs/screenshots/deleted.png)
