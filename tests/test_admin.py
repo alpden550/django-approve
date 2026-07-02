@@ -498,3 +498,82 @@ class TestChangeRequestFieldAdminCreate:
 
         assert "old_value" in all_fields
         assert "payload" not in all_fields
+
+
+@pytest.mark.django_db
+class TestApprovalAdminMixinDeleteSingle:
+    @pytest.fixture
+    def widget_admin(self):
+        return WidgetAdmin(Widget, AdminSite())
+
+    @pytest.fixture
+    def tracked_widget(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Widget)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
+        return mixer.blend(
+            ApprovalConfig,
+            content_type=ContentType.objects.get_for_model(Widget),
+            tracked_fields=["name", "quantity"],
+            is_enabled=True,
+        )
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
+    def test_delete_is_diverted_to_pending_delete(self, widget_admin, tracked_widget, maker):
+        widget = Widget.objects.create(name="w", quantity=3)
+        request = _request_as(maker)
+
+        widget_admin.delete_model(request, widget)
+
+        assert Widget.objects.filter(pk=widget.pk).exists()
+        cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.DELETE)
+        assert cr.object_id == widget.pk
+        assert cr.payload_hash is None
+        assert {"name": "w", "quantity": 3}.items() <= cr.payload.items()
+        assert cr.requested_by == maker
+        assert request._approval_diverted is True
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=False)
+    def test_delete_removes_object_when_flag_off(self, widget_admin, tracked_widget, maker):
+        widget = Widget.objects.create(name="w", quantity=3)
+
+        widget_admin.delete_model(_request_as(maker), widget)
+
+        assert not Widget.objects.filter(pk=widget.pk).exists()
+        assert not ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.DELETE).exists()
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
+    def test_delete_removes_object_when_model_untracked(self, widget_admin, maker):
+        widget = Widget.objects.create(name="w", quantity=3)
+
+        widget_admin.delete_model(_request_as(maker), widget)
+
+        assert not Widget.objects.filter(pk=widget.pk).exists()
+        assert not ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.DELETE).exists()
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
+    def test_duplicate_delete_warns_and_does_not_double(self, widget_admin, tracked_widget, maker):
+        widget = Widget.objects.create(name="w", quantity=3)
+        widget_admin.delete_model(_request_as(maker), widget)
+        request = _request_as(mixer.blend("auth.User"))
+
+        widget_admin.delete_model(request, widget)
+
+        assert ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.DELETE).count() == 1
+        warnings = [m.message for m in request._messages]
+        assert any("already awaiting approval" in str(m).lower() for m in warnings)
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
+    def test_response_delete_redirects_to_changelist_when_diverted(self, widget_admin, tracked_widget, maker):
+        request = _request_as(maker)
+        request._approval_diverted = True
+
+        response = widget_admin.response_delete(request, "Widget object", 1)
+
+        assert response.status_code == HTTPStatus.FOUND
+        assert response.url.endswith("/tests/widget/")

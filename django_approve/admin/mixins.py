@@ -157,6 +157,50 @@ class ApprovalAdminMixin(_Base):
             return
         self.message_user(request, f"Submitted for approval (create): {obj.__class__.__name__}")
 
+    def _create_delete_request(self, request, obj) -> bool:
+        """Create a pending delete request for one object; return False if one already exists.
+
+        Reuses the per-object pending lock (content_type, object_id, field_name="") so a second
+        delete of the same object hits the unique constraint. The insert runs in its own savepoint
+        so a conflict on one object does not poison a bulk run or the admin transaction.
+        """
+        try:
+            with transaction.atomic():
+                ChangeRequestField.objects.create(
+                    content_type=ContentType.objects.get_for_model(obj.__class__),
+                    object_id=obj.pk,
+                    field_name="",
+                    change_type=ChangeTypeChoices.DELETE,
+                    payload=serialize_object(obj.__class__, obj),
+                    payload_hash=None,
+                    status=ApprovalStatusChoices.PENDING,
+                    requested_by=request.user,
+                )
+        except IntegrityError:
+            return False
+        return True
+
+    def delete_model(self, request, obj) -> None:
+        if not (conf.REQUIRE_DELETE_APPROVAL and self._is_tracked(obj.__class__)):
+            super().delete_model(request, obj)
+            return
+
+        request._approval_diverted = True
+        if self._create_delete_request(request, obj):
+            self.message_user(request, f"Submitted for approval (delete): {obj.__class__.__name__}")
+        else:
+            self.message_user(
+                request,
+                "An identical deletion is already awaiting approval.",
+                level=messages.WARNING,
+            )
+
+    def response_delete(self, request, obj_display, obj_id):
+        if getattr(request, "_approval_diverted", False):
+            url_name = f"{self.admin_site.name}:{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"
+            return HttpResponseRedirect(reverse(url_name))
+        return super().response_delete(request, obj_display, obj_id)
+
     def save_related(self, request, form, formsets, change) -> None:
         if getattr(request, "_approval_diverted", False):
             return
