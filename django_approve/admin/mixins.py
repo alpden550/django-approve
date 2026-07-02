@@ -58,14 +58,9 @@ class ApprovalAdminMixin(_Base):
         return self._pending_qs(obj).filter(change_type=ChangeTypeChoices.DELETE).exists()
 
     def _frozen_submit_context(self, obj: Model | None) -> dict[str, bool]:
-        """Flags that hide the save/delete buttons while an object is frozen for deletion.
+        """Submit-row flags that hide the save/delete buttons while `obj` has a pending delete.
 
-        Args:
-            obj: The object shown on the change form, or None on the add form.
-
-        Returns:
-            A mapping of admin submit-row context flags all set to False when the object
-            has a pending deletion, or an empty mapping when it does not.
+        Empty when there is no pending delete, so the normal buttons render.
         """
         if not self._has_pending_delete(obj):
             return {}
@@ -191,14 +186,11 @@ class ApprovalAdminMixin(_Base):
         self.message_user(request, f"Submitted for approval (create): {obj.__class__.__name__}")
 
     def _create_delete_request(self, request, obj) -> bool:
-        """Create a pending delete request for a single object.
+        """Create a pending delete request for one object; return False if one already exists.
 
         Reuses the per-object pending lock ``(content_type, object_id, field_name="")`` so a
         second delete of the same object hits the unique constraint. The insert runs in its own
         savepoint so a conflict on one object does not poison a bulk run or the admin transaction.
-
-        Returns:
-            True if the request was created, False if an identical pending delete already exists.
         """
         try:
             with transaction.atomic():
