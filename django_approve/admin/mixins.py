@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
 from django.contrib import messages
+from django.contrib.admin.actions import delete_selected
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, transaction
@@ -158,11 +159,14 @@ class ApprovalAdminMixin(_Base):
         self.message_user(request, f"Submitted for approval (create): {obj.__class__.__name__}")
 
     def _create_delete_request(self, request, obj) -> bool:
-        """Create a pending delete request for one object; return False if one already exists.
+        """Create a pending delete request for a single object.
 
-        Reuses the per-object pending lock (content_type, object_id, field_name="") so a second
-        delete of the same object hits the unique constraint. The insert runs in its own savepoint
-        so a conflict on one object does not poison a bulk run or the admin transaction.
+        Reuses the per-object pending lock ``(content_type, object_id, field_name="")`` so a
+        second delete of the same object hits the unique constraint. The insert runs in its own
+        savepoint so a conflict on one object does not poison a bulk run or the admin transaction.
+
+        Returns:
+            True if the request was created, False if an identical pending delete already exists.
         """
         try:
             with transaction.atomic():
@@ -200,6 +204,48 @@ class ApprovalAdminMixin(_Base):
             url_name = f"{self.admin_site.name}:{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"
             return HttpResponseRedirect(reverse(url_name))
         return super().response_delete(request, obj_display, obj_id)
+
+    def _delete_selected_for_approval(self, request, queryset):
+        """Divert the bulk "delete selected" action to per-object approval requests.
+
+        On the first POST (no ``post`` flag) defers to Django's ``delete_selected`` to render the
+        standard confirmation page. On the confirmed POST it creates one delete request per object,
+        deletes nothing, and emits a single message instead of the built-in "Successfully deleted".
+
+        Returns:
+            Django's confirmation ``TemplateResponse`` on the unconfirmed POST, otherwise None so
+            the admin redirects back to the changelist.
+        """
+        if not request.POST.get("post"):
+            return delete_selected(self, request, queryset)
+
+        request._approval_diverted = True
+        submitted = 0
+        skipped = 0
+        for obj in queryset:
+            if self._create_delete_request(request, obj):
+                submitted += 1
+            else:
+                skipped += 1
+
+        message = f"Submitted {submitted} for deletion approval"
+        if skipped:
+            message += f"; skipped {skipped} (already pending)"
+        self.message_user(request, message)
+        return None
+
+    _delete_selected_for_approval.short_description = "Delete selected (requires approval)"
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        gated = conf.REQUIRE_DELETE_APPROVAL and self._is_tracked(self.model)
+        if gated and "delete_selected" in actions:
+            actions["delete_selected"] = (
+                type(self)._delete_selected_for_approval,
+                "delete_selected",
+                type(self)._delete_selected_for_approval.short_description,
+            )
+        return actions
 
     def save_related(self, request, form, formsets, change) -> None:
         if getattr(request, "_approval_diverted", False):

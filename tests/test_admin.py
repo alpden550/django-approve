@@ -61,6 +61,14 @@ def _request_as(user):
     return request
 
 
+def _post_request(user, data=None):
+    request = RequestFactory().post("/", data or {})
+    request.user = user
+    request.session = {}
+    request._messages = FallbackStorage(request)
+    return request
+
+
 @pytest.mark.django_db
 class TestChangeRequestFieldAdminStatusChoices:
     @pytest.fixture
@@ -577,3 +585,64 @@ class TestApprovalAdminMixinDeleteSingle:
 
         assert response.status_code == HTTPStatus.FOUND
         assert response.url.endswith("/tests/widget/")
+
+
+@pytest.mark.django_db
+class TestApprovalAdminMixinDeleteBulk:
+    @pytest.fixture
+    def widget_admin(self):
+        return WidgetAdmin(Widget, AdminSite())
+
+    @pytest.fixture
+    def tracked_widget(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Widget)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
+        return mixer.blend(
+            ApprovalConfig,
+            content_type=ContentType.objects.get_for_model(Widget),
+            tracked_fields=["name", "quantity"],
+            is_enabled=True,
+        )
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User", is_staff=True, is_superuser=True)
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
+    def test_bulk_confirmed_diverts_all_and_deletes_nothing(self, widget_admin, tracked_widget, maker):
+        w1 = Widget.objects.create(name="a", quantity=1)
+        w2 = Widget.objects.create(name="b", quantity=2)
+        request = _post_request(maker, {"post": "yes"})
+
+        result = widget_admin._delete_selected_for_approval(request, Widget.objects.all())
+
+        assert result is None
+        assert Widget.objects.filter(pk__in=[w1.pk, w2.pk]).count() == 2
+        assert ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.DELETE).count() == 2
+        messages_sent = [str(m.message) for m in request._messages]
+        assert any("Submitted 2" in m for m in messages_sent)
+        assert not any("Successfully deleted" in m for m in messages_sent)
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
+    def test_bulk_skips_already_pending(self, widget_admin, tracked_widget, maker):
+        Widget.objects.create(name="a", quantity=1)
+        widget_admin._delete_selected_for_approval(_post_request(maker, {"post": "yes"}), Widget.objects.all())
+        request = _post_request(mixer.blend("auth.User"), {"post": "yes"})
+
+        widget_admin._delete_selected_for_approval(request, Widget.objects.all())
+
+        assert ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.DELETE).count() == 1
+        messages_sent = [str(m.message) for m in request._messages]
+        assert any("skipped 1" in m for m in messages_sent)
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
+    def test_get_actions_replaces_delete_selected_when_tracked(self, widget_admin, tracked_widget, maker):
+        actions = widget_admin.get_actions(_request_as(maker))
+        assert actions["delete_selected"][0].__name__ == "_delete_selected_for_approval"
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=False)
+    def test_get_actions_keeps_default_when_flag_off(self, widget_admin, tracked_widget, maker):
+        actions = widget_admin.get_actions(_request_as(maker))
+        assert actions["delete_selected"][0].__name__ != "_delete_selected_for_approval"
