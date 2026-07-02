@@ -497,15 +497,31 @@ class TestChangeRequestFieldAdminCreate:
 
         assert change_admin._payload_context(update_cr) == {}
 
-    def test_update_fieldsets_use_field_columns(self, change_admin):
+    def test_update_fieldsets_move_diff_out_of_form(self, change_admin):
         maker = mixer.blend("auth.User")
         update_cr = _request_by(maker)
 
         fieldsets = change_admin.get_fieldsets(_request_as(maker), update_cr)
         all_fields = [name for _, opts in fieldsets for name in opts["fields"]]
 
-        assert "old_value" in all_fields
+        assert "status" in all_fields
+        assert "old_value" not in all_fields
+        assert "new_value" not in all_fields
         assert "payload" not in all_fields
+
+    def test_update_context_populated(self, change_admin):
+        update_cr = _request_by(mixer.blend("auth.User"))
+
+        ctx = change_admin._update_context(update_cr)
+
+        assert ctx["update_field"] == "amount"
+        assert ctx["update_old"] == 1
+        assert ctx["update_new"] == 2
+
+    def test_update_context_empty_for_create(self, change_admin):
+        cr = _pending_create(Widget, {"name": "w"}, requested_by=mixer.blend("auth.User"))
+
+        assert change_admin._update_context(cr) == {}
 
 
 @pytest.mark.django_db

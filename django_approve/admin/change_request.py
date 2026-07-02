@@ -66,7 +66,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
                 ("Raw payload", {"classes": ("collapse",), "fields": ("payload", "payload_hash")}),
             )
         return (
-            (None, {"fields": ("field_name", "old_value", "new_value", "status")}),
+            (None, {"fields": ("status",)}),
             ("Request", {"fields": self._META_FIELDS}),
         )
 
@@ -81,8 +81,19 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
             "payload_is_delete": obj.change_type == ChangeTypeChoices.DELETE,
         }
 
+    @staticmethod
+    def _update_context(obj: ChangeRequestField | None) -> dict[str, object]:
+        if obj is None or obj.change_type != ChangeTypeChoices.UPDATE:
+            return {}
+        return {
+            "update_field": obj.field_name,
+            "update_old": obj.old_value,
+            "update_new": obj.new_value,
+        }
+
     def change_view(self, request, object_id, form_url="", extra_context=None):
-        extra_context = {**(extra_context or {}), **self._payload_context(self.get_object(request, object_id))}
+        obj = self.get_object(request, object_id)
+        extra_context = {**(extra_context or {}), **self._payload_context(obj), **self._update_context(obj)}
         return super().change_view(request, object_id, form_url, extra_context)
 
     def has_add_permission(self, request) -> bool:
