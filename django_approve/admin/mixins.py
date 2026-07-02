@@ -81,7 +81,7 @@ class ApprovalAdminMixin(_Base):
         if self._has_pending_delete(obj):
             frozen = [
                 field.name
-                for field in obj.__class__._meta.concrete_fields
+                for field in obj.__class__._meta.concrete_fields  # pyrefly: ignore [missing-attribute]
                 if field.editable and not field.primary_key
             ]
             readonly += [name for name in frozen if name not in readonly]
@@ -266,16 +266,16 @@ class ApprovalAdminMixin(_Base):
         self.message_user(request, message)
         return None
 
-    _delete_selected_for_approval.short_description = "Delete selected (requires approval)"
+    _DELETE_ACTION_DESCRIPTION = "Delete selected (requires approval)"
 
     def get_actions(self, request):
         actions = super().get_actions(request)
         gated = conf.REQUIRE_DELETE_APPROVAL and self._is_tracked(self.model)
         if gated and "delete_selected" in actions:
-            actions["delete_selected"] = (
+            actions["delete_selected"] = (  # pyrefly: ignore [unsupported-operation]
                 type(self)._delete_selected_for_approval,
                 "delete_selected",
-                type(self)._delete_selected_for_approval.short_description,
+                self._DELETE_ACTION_DESCRIPTION,
             )
         return actions
 
