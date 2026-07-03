@@ -19,7 +19,7 @@ def _lock_target(target_cls: type[models.Model], object_id: int | None, field_na
     try:
         return target_cls.objects.select_for_update().get(pk=object_id)
     except ObjectDoesNotExist as exc:
-        msg = f"Target of field '{field_name}' no longer exists."
+        msg = f"Target of field '{field_name}' no longer exists." if field_name else "Target object no longer exists."
         raise ConflictError(msg) from exc
 
 
@@ -97,8 +97,19 @@ def apply_create(change_request: ChangeRequestField, reviewer: AbstractBaseUser)
     change_request.save(update_fields=["object_id", "updated"])
 
 
+@transaction.atomic
+def apply_delete(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> None:
+    _guard(change_request, reviewer)
+
+    target_cls = change_request.content_type.model_class()  # pyrefly: ignore [missing-attribute]
+    obj = _lock_target(target_cls, change_request.object_id, "")
+    obj.delete()
+
+
 def apply_change(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> None:
     if change_request.change_type == ChangeTypeChoices.CREATE:
         apply_create(change_request, reviewer)
+    elif change_request.change_type == ChangeTypeChoices.DELETE:
+        apply_delete(change_request, reviewer)
     else:
         apply_field(change_request, reviewer)

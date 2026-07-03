@@ -74,6 +74,15 @@ class ChangeRequestField(models.Model):
                         & Q(old_value__isnull=True)
                         & Q(new_value__isnull=True)
                     )
+                    | (
+                        Q(change_type=ChangeTypeChoices.DELETE)
+                        & Q(payload__isnull=False)
+                        & Q(payload_hash__isnull=True)
+                        & Q(field_name="")
+                        & Q(old_value__isnull=True)
+                        & Q(new_value__isnull=True)
+                        & Q(object_id__isnull=False)
+                    )
                 ),
             ),
         ]
@@ -82,6 +91,9 @@ class ChangeRequestField(models.Model):
         if self.change_type == ChangeTypeChoices.CREATE:
             model = self.content_type.name if self.content_type else "object"
             return f"Create {model}"
+        if self.change_type == ChangeTypeChoices.DELETE:
+            model = self.content_type.name if self.content_type else "object"
+            return f"Delete {model}"
         return f"{self.target} {self.field_name}"
 
     def clean(self) -> None:
@@ -90,6 +102,8 @@ class ChangeRequestField(models.Model):
             self._clean_create()
         elif self.change_type == ChangeTypeChoices.UPDATE:
             self._clean_update()
+        elif self.change_type == ChangeTypeChoices.DELETE:
+            self._clean_delete()
 
     def _clean_create(self) -> None:
         if not isinstance(self.payload, dict):
@@ -97,6 +111,18 @@ class ChangeRequestField(models.Model):
         forbidden = (self.field_name, self.old_value, self.new_value)
         if any(value not in (None, "") for value in forbidden):
             msg = "Create requests must not set field_name/old_value/new_value."
+            raise ValidationError(msg)
+
+    def _clean_delete(self) -> None:
+        if not isinstance(self.payload, dict):
+            raise ValidationError({"payload": "Delete requests require a payload dict."})
+        if self.payload_hash is not None:
+            raise ValidationError({"payload_hash": "Delete requests must not carry a payload_hash."})
+        if self.object_id is None:
+            raise ValidationError({"object_id": "Delete requests require an object_id."})
+        forbidden = (self.field_name, self.old_value, self.new_value)
+        if any(value not in (None, "") for value in forbidden):
+            msg = "Delete requests must not set field_name/old_value/new_value."
             raise ValidationError(msg)
 
     def _clean_update(self) -> None:

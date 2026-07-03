@@ -1,11 +1,13 @@
+from collections import Counter
 from typing import TYPE_CHECKING
 
 from django.contrib import messages
+from django.contrib.admin.actions import delete_selected
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Model
-from django.http import HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 
 from django_approve.config import conf
@@ -51,8 +53,43 @@ class ApprovalAdminMixin(_Base):
     def _locked_fields(self, obj: Model | None) -> set[str]:
         return set(self._pending_qs(obj).values_list("field_name", flat=True))
 
+    def _has_pending_delete(self, obj: Model | None) -> bool:
+        if obj is None or obj.pk is None:
+            return False
+        return self._pending_qs(obj).filter(change_type=ChangeTypeChoices.DELETE).exists()
+
+    def _has_pending_updates(self, obj: Model | None) -> bool:
+        if obj is None or obj.pk is None:
+            return False
+        return self._pending_qs(obj).exclude(change_type=ChangeTypeChoices.DELETE).exists()
+
+    def _submit_button_context(self, obj: Model | None) -> dict[str, bool]:
+        """Submit-row flags that hide the buttons the approval rules forbid for `obj`.
+
+        A pending delete freezes the object (no save, no delete); pending field changes
+        block deletion, so only the delete button is hidden. Empty otherwise.
+        """
+        if self._has_pending_delete(obj):
+            return {
+                "show_save": False,
+                "show_save_and_continue": False,
+                "show_save_and_add_another": False,
+                "show_delete": False,
+            }
+        if self._has_pending_updates(obj):
+            return {"show_delete": False}
+        return {}
+
     def get_readonly_fields(self, request, obj=None):
         readonly = list(super().get_readonly_fields(request, obj))
+        if self._has_pending_delete(obj):
+            frozen = [
+                field.name
+                for field in obj.__class__._meta.concrete_fields  # pyrefly: ignore [missing-attribute]
+                if field.editable and not field.primary_key
+            ]
+            readonly += [name for name in frozen if name not in readonly]
+            return tuple(readonly)
         readonly += [name for name in sorted(self._locked_fields(obj)) if name not in readonly]
         return tuple(readonly)
 
@@ -157,6 +194,102 @@ class ApprovalAdminMixin(_Base):
             return
         self.message_user(request, f"Submitted for approval (create): {obj.__class__.__name__}")
 
+    def _create_delete_request(self, request, obj) -> bool:
+        """Create a pending delete request for one object; return False if one already exists.
+
+        Reuses the per-object pending lock ``(content_type, object_id, field_name="")`` so a
+        second delete of the same object hits the unique constraint. The insert runs in its own
+        savepoint so a conflict on one object does not poison a bulk run or the admin transaction.
+        """
+        try:
+            with transaction.atomic():
+                ChangeRequestField.objects.create(
+                    content_type=ContentType.objects.get_for_model(obj.__class__),
+                    object_id=obj.pk,
+                    field_name="",
+                    change_type=ChangeTypeChoices.DELETE,
+                    payload=serialize_object(obj.__class__, obj),
+                    payload_hash=None,
+                    status=ApprovalStatusChoices.PENDING,
+                    requested_by=request.user,
+                )
+        except IntegrityError:
+            return False
+        return True
+
+    def delete_model(self, request, obj) -> None:
+        if not (conf.REQUIRE_DELETE_APPROVAL and self._is_tracked(obj.__class__)):
+            super().delete_model(request, obj)
+            return
+
+        request._approval_diverted = True
+        if self._has_pending_updates(obj):
+            self.message_user(
+                request,
+                "Cannot delete: this object has field changes awaiting approval.",
+                level=messages.WARNING,
+            )
+            return
+        if self._create_delete_request(request, obj):
+            self.message_user(request, f"Submitted for approval (delete): {obj.__class__.__name__}")
+        else:
+            self.message_user(
+                request,
+                "An identical deletion is already awaiting approval.",
+                level=messages.WARNING,
+            )
+
+    def response_delete(self, request, obj_display, obj_id):
+        if getattr(request, "_approval_diverted", False):
+            url_name = f"{self.admin_site.name}:{self.model._meta.app_label}_{self.model._meta.model_name}_changelist"
+            return HttpResponseRedirect(reverse(url_name))
+        return super().response_delete(request, obj_display, obj_id)
+
+    def _delete_selected_for_approval(self, request, queryset) -> HttpResponse | None:
+        """Divert the bulk "delete selected" action to per-object approval requests.
+
+        On the first POST (no ``post`` flag) defers to Django's ``delete_selected`` to render the
+        standard confirmation page. On the confirmed POST it creates one delete request per object,
+        deletes nothing, and emits a single message instead of the built-in "Successfully deleted".
+
+        Returns:
+            Django's confirmation ``TemplateResponse`` on the unconfirmed POST, otherwise None so
+            the admin redirects back to the changelist.
+        """
+        if not request.POST.get("post"):
+            return delete_selected(self, request, queryset)
+
+        request._approval_diverted = True
+        outcomes = Counter(self._file_bulk_delete(request, obj) for obj in queryset)
+
+        message = f"Submitted {outcomes['submitted']} for deletion approval"
+        if outcomes["skipped"]:
+            message += f"; skipped {outcomes['skipped']} (already pending)"
+        if outcomes["blocked"]:
+            message += f"; blocked {outcomes['blocked']} (field changes awaiting approval)"
+        self.message_user(request, message)
+        return None
+
+    def _file_bulk_delete(self, request, obj) -> str:
+        if self._has_pending_updates(obj):
+            return "blocked"
+        if self._create_delete_request(request, obj):
+            return "submitted"
+        return "skipped"
+
+    _DELETE_ACTION_DESCRIPTION = "Delete selected (requires approval)"
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        gated = conf.REQUIRE_DELETE_APPROVAL and self._is_tracked(self.model)
+        if gated and "delete_selected" in actions:
+            actions["delete_selected"] = (  # pyrefly: ignore [unsupported-operation]
+                type(self)._delete_selected_for_approval,
+                "delete_selected",
+                self._DELETE_ACTION_DESCRIPTION,
+            )
+        return actions
+
     def save_related(self, request, form, formsets, change) -> None:
         if getattr(request, "_approval_diverted", False):
             return
@@ -166,6 +299,11 @@ class ApprovalAdminMixin(_Base):
         if getattr(request, "_approval_diverted", False):
             return None
         return super().log_addition(request, obj, message)
+
+    def log_deletions(self, request, queryset):  # pyrefly: ignore [bad-override]
+        if conf.REQUIRE_DELETE_APPROVAL and self._is_tracked(self.model):
+            return None
+        return super().log_deletions(request, queryset)
 
     def response_add(self, request, obj, post_url_continue=None):
         if getattr(request, "_approval_diverted", False):
@@ -177,7 +315,10 @@ class ApprovalAdminMixin(_Base):
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
         extra_context = extra_context or {}
+        obj = self.get_object(request, object_id)
         extra_context["approval_pending"] = list(
-            self._pending_qs(self.get_object(request, object_id)),
+            self._pending_qs(obj).exclude(change_type=ChangeTypeChoices.DELETE),
         )
+        extra_context["approval_pending_delete"] = self._has_pending_delete(obj)
+        extra_context.update(self._submit_button_context(obj))
         return super().change_view(request, object_id, form_url, extra_context)

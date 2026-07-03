@@ -3,6 +3,14 @@
   border-left: 4px solid #4c9a52;
 }
 
+.dja-payload--delete {
+  border-left-color: #dc3545;
+}
+
+.dja-payload--update {
+  border-left-color: #f0ad4e;
+}
+
 .dja-payload table {
   width: 100%;
   border-collapse: collapse;
@@ -36,4 +44,23 @@
 .dja-payload code {
   font-size: 13px;
   word-break: break-word;
+}
+
+.dja-payload--delete .dja-payload__title {
+  background: #dc3545;
+  color: #fff;
+}
+
+.dja-payload--update .dja-payload__title {
+  background: #f0ad4e;
+  color: #fff;
+}
+
+.dja-diff__old {
+  opacity: 0.6;
+}
+
+.dja-diff__arrow {
+  margin: 0 8px;
+  opacity: 0.6;
 }

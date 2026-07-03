@@ -2,7 +2,8 @@
 
 > Moderate edits in the Django admin — a change to a tracked model field isn't
 > saved directly, it waits for a second person's approval (four-eyes /
-> maker-checker).
+> maker-checker). Object **creation** and **deletion** can be gated the same
+> way (opt-in per setting).
 
 [![CI](https://github.com/alpden550/django-approve/actions/workflows/ci.yml/badge.svg)](https://github.com/alpden550/django-approve/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/django-approve-flow.svg)](https://pypi.org/project/django-approve-flow/)
@@ -22,6 +23,10 @@ UX artifact (one "Submitted for approval: a, b, c" message).
 3. **Add the admin mixin.** Editing a tracked field now creates an approval
    request instead of writing the value.
 4. A **reviewer** approves or rejects each request — per field, independently.
+
+Beyond field edits, you can optionally gate **creating** and **deleting** whole
+objects behind the same approval flow (same tracked-field gate) — see
+[Create approval](#settings) and [Delete approval](#delete-approval).
 
 See [Screenshots](#screenshots) for what this looks like in the admin.
 
@@ -135,6 +140,9 @@ directly:
   — **Approve** or **Reject**, per field, independently. Both are also
   available as bulk actions: select multiple pending rows and run **Approve
   selected** / **Reject selected** in one go.
+- While any field change is pending, the object's **Delete** button is hidden
+  and admin deletion is blocked — the pending requests must be approved or
+  rejected first.
 
 > [!WARNING]
 > **Locking only happens in the admin.** The whole flow — diverting edits,
@@ -176,6 +184,7 @@ APPROVE_AUTO_CREATE_GROUP = True        # create/maintain the Approvals group vi
 APPROVE_GROUP_NAME = "Approvals"        # group name; membership = reviewer
 APPROVE_REQUIRE_DIFFERENT_USER = True   # four-eyes: block self-approval (SelfApprovalError)
 APPROVE_REQUIRE_CREATE_APPROVAL = False # gate object creation behind approval (see below)
+APPROVE_REQUIRE_DELETE_APPROVAL = False # gate object deletion behind approval (see below)
 ```
 
 `APPROVE_AUTO_CREATE_GROUP` only controls whether the package manages the
@@ -199,6 +208,33 @@ normally — create approval follows the same `tracked_fields` gate as updates.
 - Pending create requests are deduplicated by **identical** payload across all
   users (the `(content_type, payload_hash)` partial-unique lock); two genuinely
   different new objects are independent requests.
+
+## Delete approval
+
+When `APPROVE_REQUIRE_DELETE_APPROVAL` is on, deleting a tracked model through
+the admin does not remove the object; it creates a single pending delete request
+that snapshots the object's fields into `payload`. Both the single-object delete
+and the bulk **Delete selected** action are diverted — on the bulk action
+Django's standard confirmation page is shown first, and the request is filed only
+after confirmation. The object is removed only when a reviewer approves; the
+snapshot is shown to the reviewer so they can see what will be deleted. Delete
+approval follows the same gate as create/update: the model must be registered
+**and** have at least one tracked field.
+
+While a delete request is pending, the target's admin change-form is frozen — all
+fields become read-only and the Save / Delete buttons are hidden, with a banner
+noting the object is awaiting deletion approval.
+
+### Delete-approval limitations (v1)
+
+- Diversion happens only in the admin. Calling `.delete()` from code (or a
+  cascade from another object's deletion) bypasses delete approval.
+- The whole object is frozen while pending; individual field edits cannot be
+  submitted alongside a pending delete.
+- Cascade dependencies are not snapshotted. Django's confirmation page lists them
+  as usual, and the real cascade runs when the delete is approved.
+- A second delete of the same object hits the per-object pending lock and is not
+  filed twice.
 
 ## Supported field types (v1)
 
@@ -246,6 +282,27 @@ any tracked field) the primary key, non-editable, and `auto_now` /
 <summary>Create approval: reviewing a pending new object</summary>
 
 ![Pending create request showing the requested object snapshot](docs/screenshots/created.png)
+
+</details>
+
+<details>
+<summary>Update approval: reviewing a pending field change</summary>
+
+![Pending field-update request shown as a current → requested diff card](docs/screenshots/change_request.png)
+
+</details>
+
+<details>
+<summary>Delete approval: frozen object awaiting deletion</summary>
+
+![Object marked for deletion with all fields read-only and buttons hidden](docs/screenshots/deleted.png)
+
+</details>
+
+<details>
+<summary>Delete approval: reviewing a pending delete request</summary>
+
+![Pending delete request showing the object snapshot that will be deleted](docs/screenshots/requested_delete.png)
 
 </details>
 
