@@ -140,6 +140,9 @@ directly:
   — **Approve** or **Reject**, per field, independently. Both are also
   available as bulk actions: select multiple pending rows and run **Approve
   selected** / **Reject selected** in one go.
+- While any field change is pending, the object's **Delete** button is hidden
+  and admin deletion is blocked — the pending requests must be approved or
+  rejected first.
 
 > [!WARNING]
 > **Locking only happens in the admin.** The whole flow — diverting edits,
