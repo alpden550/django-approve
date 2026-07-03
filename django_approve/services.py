@@ -19,7 +19,7 @@ def _lock_target(target_cls: type[models.Model], object_id: int | None, field_na
     try:
         return target_cls.objects.select_for_update().get(pk=object_id)
     except ObjectDoesNotExist as exc:
-        msg = f"Target of field '{field_name}' no longer exists."
+        msg = f"Target of field '{field_name}' no longer exists." if field_name else "Target object no longer exists."
         raise ConflictError(msg) from exc
 
 

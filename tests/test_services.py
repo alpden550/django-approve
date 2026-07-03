@@ -266,7 +266,7 @@ class TestApplyDelete:
         cr = _delete_request(Widget, widget, requested_by=maker)
         widget.delete()
 
-        with pytest.raises(ConflictError):
+        with pytest.raises(ConflictError, match="Target object no longer exists"):
             apply_delete(change_request=cr, reviewer=checker)
 
     def test_apply_delete_rejects_non_pending(self):

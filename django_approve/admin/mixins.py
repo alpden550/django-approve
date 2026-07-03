@@ -7,7 +7,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Model
-from django.http import HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 
 from django_approve.config import conf
@@ -245,7 +245,7 @@ class ApprovalAdminMixin(_Base):
             return HttpResponseRedirect(reverse(url_name))
         return super().response_delete(request, obj_display, obj_id)
 
-    def _delete_selected_for_approval(self, request, queryset):
+    def _delete_selected_for_approval(self, request, queryset) -> HttpResponse | None:
         """Divert the bulk "delete selected" action to per-object approval requests.
 
         On the first POST (no ``post`` flag) defers to Django's ``delete_selected`` to render the
@@ -299,6 +299,11 @@ class ApprovalAdminMixin(_Base):
         if getattr(request, "_approval_diverted", False):
             return None
         return super().log_addition(request, obj, message)
+
+    def log_deletions(self, request, queryset):  # pyrefly: ignore [bad-override]
+        if conf.REQUIRE_DELETE_APPROVAL and self._is_tracked(self.model):
+            return None
+        return super().log_deletions(request, queryset)
 
     def response_add(self, request, obj, post_url_continue=None):
         if getattr(request, "_approval_diverted", False):

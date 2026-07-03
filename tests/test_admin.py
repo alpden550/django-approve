@@ -2,6 +2,7 @@ from http import HTTPStatus
 
 import pytest
 from django.contrib import admin
+from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.admin.sites import AdminSite
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
@@ -623,6 +624,22 @@ class TestApprovalAdminMixinDeleteSingle:
 
         assert response.status_code == HTTPStatus.FOUND
         assert response.url.endswith("/tests/widget/")
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
+    def test_log_deletions_suppressed_when_gated(self, widget_admin, tracked_widget, maker):
+        widget = Widget.objects.create(name="w", quantity=3)
+
+        widget_admin.log_deletions(_request_as(maker), [widget])
+
+        assert not LogEntry.objects.filter(action_flag=DELETION).exists()
+
+    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
+    def test_log_deletions_recorded_when_model_untracked(self, widget_admin, maker):
+        widget = Widget.objects.create(name="w", quantity=3)
+
+        widget_admin.log_deletions(_request_as(maker), [widget])
+
+        assert LogEntry.objects.filter(action_flag=DELETION).count() == 1
 
 
 @pytest.mark.django_db
