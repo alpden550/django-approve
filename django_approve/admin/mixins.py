@@ -111,6 +111,7 @@ class ApprovalAdminMixin(_Base):
 
     def _divert_tracked_fields(self, request, obj, form, changed_tracked: list[str]) -> None:
         original = obj.__class__.objects.get(pk=obj.pk)
+        request._diverted_field_names = set(changed_tracked)
 
         submitted: list[str] = []
         conflicted: list[str] = []
@@ -305,6 +306,18 @@ class ApprovalAdminMixin(_Base):
         if self._tracks_delete(self.model):
             return None
         return super().log_deletions(request, queryset)
+
+    def construct_change_message(self, request, form, formsets, add):  # pyrefly: ignore [bad-override]
+        diverted = getattr(request, "_diverted_field_names", None)
+        if add or not diverted:
+            return super().construct_change_message(request, form, formsets, add)
+
+        original_changed_data = form.changed_data
+        form.changed_data = [name for name in original_changed_data if name not in diverted]
+        try:
+            return super().construct_change_message(request, form, formsets, add)
+        finally:
+            form.changed_data = original_changed_data
 
     def response_add(self, request, obj, post_url_continue=None):
         if getattr(request, "_approval_diverted", False):
