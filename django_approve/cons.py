@@ -1,3 +1,5 @@
+from typing import NamedTuple
+
 from django.db import models
 
 
@@ -13,3 +15,8 @@ class ApprovalStatusChoices(models.TextChoices):
     REJECTED = "rejected", "rejected"
     CANCELLED = "cancelled", "cancelled"
     DELETED = "deleted", "deleted"
+
+
+class ObjectApprovalFlags(NamedTuple):
+    track_create: bool
+    track_delete: bool
