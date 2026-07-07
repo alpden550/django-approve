@@ -3,13 +3,25 @@ from typing import Any
 from django.apps import AppConfig
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
+from django.db import transaction
 from django.db.models import Model, Q
+from django.dispatch import Signal
 
 from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices
 from django_approve.fields import prune_tracked_fields
 from django_approve.models import ApprovalConfig, ChangeRequestField
 from django_approve.registry import registry
+
+request_created = Signal()
+request_approved = Signal()
+request_rejected = Signal()
+request_cancelled = Signal()
+
+
+def emit_on_commit(signal: Signal, change_request: ChangeRequestField) -> None:
+    """Send `signal` once the surrounding transaction commits (immediately if none is active)."""
+    transaction.on_commit(lambda: signal.send(sender=ChangeRequestField, change_request=change_request))
 
 
 def sync_approval_configs(sender: AppConfig, **kwargs: Any) -> None:

@@ -13,6 +13,12 @@ from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.exceptions import ConflictError, SelfApprovalError
 from django_approve.models.change_request import ChangeRequestField
 from django_approve.services import apply_change
+from django_approve.signals import (
+    emit_on_commit,
+    request_approved,
+    request_cancelled,
+    request_rejected,
+)
 
 
 @admin.register(ChangeRequestField)
@@ -169,6 +175,17 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
                 self.message_user(request, str(exc), level=messages.ERROR)
                 return
         super().save_model(request, obj, form, change)
+        self._emit_status_change(obj)
+
+    @staticmethod
+    def _emit_status_change(change_request: ChangeRequestField) -> None:
+        match change_request.status:
+            case ApprovalStatusChoices.APPROVED:
+                emit_on_commit(request_approved, change_request)
+            case ApprovalStatusChoices.REJECTED:
+                emit_on_commit(request_rejected, change_request)
+            case ApprovalStatusChoices.CANCELLED:
+                emit_on_commit(request_cancelled, change_request)
 
     @staticmethod
     def _apply_one(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> str:
@@ -178,6 +195,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
                 change_request.status = ApprovalStatusChoices.APPROVED
                 change_request.approved_by = reviewer  # pyrefly: ignore [bad-assignment]
                 change_request.save(update_fields=["status", "approved_by", "updated"])
+                emit_on_commit(request_approved, change_request)
         except ConflictError:
             return "conflict"
         except SelfApprovalError:
@@ -199,9 +217,18 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
     @admin.action(description="Reject selected change requests")
     def reject(self, request: HttpRequest, queryset: QuerySet[ChangeRequestField]) -> None:
-        updated = queryset.filter(status=ApprovalStatusChoices.PENDING).update(
-            status=ApprovalStatusChoices.REJECTED,
-            approved_by=request.user,
-            updated=timezone.now(),
-        )
-        self.message_user(request, f"Rejected: {updated}")
+        pending = list(queryset.filter(status=ApprovalStatusChoices.PENDING))
+        with transaction.atomic():
+            rejected = ChangeRequestField.objects.filter(
+                pk__in=[cr.pk for cr in pending],
+                status=ApprovalStatusChoices.PENDING,
+            ).update(
+                status=ApprovalStatusChoices.REJECTED,
+                approved_by=request.user,
+                updated=timezone.now(),
+            )
+            for change_request in pending:
+                change_request.status = ApprovalStatusChoices.REJECTED
+                change_request.approved_by = request.user  # pyrefly: ignore [bad-assignment]
+                emit_on_commit(request_rejected, change_request)
+        self.message_user(request, f"Rejected: {rejected}")

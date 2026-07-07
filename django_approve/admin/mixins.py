@@ -20,6 +20,7 @@ from django_approve.serializers import (
     serialize_value,
 )
 from django_approve.services import build_create_instance
+from django_approve.signals import emit_on_commit, request_created
 
 _Base = object
 if TYPE_CHECKING:
@@ -111,6 +112,7 @@ class ApprovalAdminMixin(_Base):
 
     def _divert_tracked_fields(self, request, obj, form, changed_tracked: list[str]) -> None:
         original = obj.__class__.objects.get(pk=obj.pk)
+        request._diverted_field_names = set(changed_tracked)
 
         submitted: list[str] = []
         conflicted: list[str] = []
@@ -139,7 +141,7 @@ class ApprovalAdminMixin(_Base):
         """
         try:
             with transaction.atomic():
-                ChangeRequestField.objects.create(
+                change_request = ChangeRequestField.objects.create(
                     content_type=ContentType.objects.get_for_model(obj.__class__),
                     object_id=obj.pk,
                     field_name=name,
@@ -151,6 +153,7 @@ class ApprovalAdminMixin(_Base):
                 )
         except IntegrityError:
             return False
+        emit_on_commit(request_created, change_request)
         return True
 
     @staticmethod
@@ -176,7 +179,7 @@ class ApprovalAdminMixin(_Base):
             return
         try:
             with transaction.atomic():
-                ChangeRequestField.objects.create(
+                change_request = ChangeRequestField.objects.create(
                     content_type=ContentType.objects.get_for_model(obj.__class__),
                     object_id=None,
                     field_name="",
@@ -193,6 +196,7 @@ class ApprovalAdminMixin(_Base):
                 level=messages.WARNING,
             )
             return
+        emit_on_commit(request_created, change_request)
         self.message_user(request, f"Submitted for approval (create): {obj.__class__.__name__}")
 
     def _create_delete_request(self, request, obj) -> bool:
@@ -204,7 +208,7 @@ class ApprovalAdminMixin(_Base):
         """
         try:
             with transaction.atomic():
-                ChangeRequestField.objects.create(
+                change_request = ChangeRequestField.objects.create(
                     content_type=ContentType.objects.get_for_model(obj.__class__),
                     object_id=obj.pk,
                     field_name="",
@@ -216,6 +220,7 @@ class ApprovalAdminMixin(_Base):
                 )
         except IntegrityError:
             return False
+        emit_on_commit(request_created, change_request)
         return True
 
     def delete_model(self, request, obj) -> None:
@@ -305,6 +310,28 @@ class ApprovalAdminMixin(_Base):
         if self._tracks_delete(self.model):
             return None
         return super().log_deletions(request, queryset)
+
+    def log_change(self, request, obj, message):  # pyrefly: ignore [bad-override]
+        # When every changed field was diverted, the filtered message is empty and Django
+        # would log its "No fields changed." fallback for an object that was not touched.
+        if getattr(request, "_diverted_field_names", None) and not message:
+            return None
+        return super().log_change(request, obj, message)
+
+    def construct_change_message(self, request, form, formsets, add):  # pyrefly: ignore [bad-override]
+        # Django builds the change message from form.changed_data regardless of what was
+        # actually persisted, so a diverted (reverted) field would otherwise show as changed.
+        # Hide the diverted names for the duration of the call, then restore them.
+        diverted = getattr(request, "_diverted_field_names", None)
+        if add or not diverted:
+            return super().construct_change_message(request, form, formsets, add)
+
+        original_changed_data = form.changed_data
+        form.changed_data = [name for name in original_changed_data if name not in diverted]
+        try:
+            return super().construct_change_message(request, form, formsets, add)
+        finally:
+            form.changed_data = original_changed_data
 
     def response_add(self, request, obj, post_url_continue=None):
         if getattr(request, "_approval_diverted", False):
