@@ -1,7 +1,7 @@
 [project]
 name = "django-approve-flow"
-version = "0.3.1"
-description = "Moderate edits in the Django admin: changes to tracked model fields wait for a second person's approval (four-eyes / maker-checker)"
+version = "0.4.0"
+description = "Moderate edits, creation and deletion in the Django admin: tracked changes wait for a second person's approval (four-eyes / maker-checker)"
 authors = [
     {name = "Denis Novikov",email = "alpden550@gmail.com"}
 ]
