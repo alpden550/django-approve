@@ -23,6 +23,14 @@ def _log_target_action(
     action_flag: int,
     change_message: list[dict[str, Any]] | str,
 ) -> None:
+    """Record a target admin `LogEntry`, attributed to the requester.
+
+    The `apply_*` functions write the target directly, bypassing the target
+    `ModelAdmin`'s own `log_addition` / `log_change` / `log_deletions`, so its
+    admin history would otherwise miss changes applied through approval. The
+    entry is credited to `requested_by` (the maker), not the reviewer. Skipped
+    when the requester's account is gone, since `requested_by` is `SET_NULL`.
+    """
     user_id = change_request.requested_by_id  # pyrefly: ignore [missing-attribute]
     if user_id is None:
         return
