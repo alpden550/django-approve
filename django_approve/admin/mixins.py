@@ -20,6 +20,7 @@ from django_approve.serializers import (
     serialize_value,
 )
 from django_approve.services import build_create_instance
+from django_approve.signals import emit_on_commit, request_created
 
 _Base = object
 if TYPE_CHECKING:
@@ -140,7 +141,7 @@ class ApprovalAdminMixin(_Base):
         """
         try:
             with transaction.atomic():
-                ChangeRequestField.objects.create(
+                change_request = ChangeRequestField.objects.create(
                     content_type=ContentType.objects.get_for_model(obj.__class__),
                     object_id=obj.pk,
                     field_name=name,
@@ -152,6 +153,7 @@ class ApprovalAdminMixin(_Base):
                 )
         except IntegrityError:
             return False
+        emit_on_commit(request_created, change_request)
         return True
 
     @staticmethod
@@ -177,7 +179,7 @@ class ApprovalAdminMixin(_Base):
             return
         try:
             with transaction.atomic():
-                ChangeRequestField.objects.create(
+                change_request = ChangeRequestField.objects.create(
                     content_type=ContentType.objects.get_for_model(obj.__class__),
                     object_id=None,
                     field_name="",
@@ -194,6 +196,7 @@ class ApprovalAdminMixin(_Base):
                 level=messages.WARNING,
             )
             return
+        emit_on_commit(request_created, change_request)
         self.message_user(request, f"Submitted for approval (create): {obj.__class__.__name__}")
 
     def _create_delete_request(self, request, obj) -> bool:
@@ -205,7 +208,7 @@ class ApprovalAdminMixin(_Base):
         """
         try:
             with transaction.atomic():
-                ChangeRequestField.objects.create(
+                change_request = ChangeRequestField.objects.create(
                     content_type=ContentType.objects.get_for_model(obj.__class__),
                     object_id=obj.pk,
                     field_name="",
@@ -217,6 +220,7 @@ class ApprovalAdminMixin(_Base):
                 )
         except IntegrityError:
             return False
+        emit_on_commit(request_created, change_request)
         return True
 
     def delete_model(self, request, obj) -> None:

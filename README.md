@@ -239,6 +239,52 @@ noting the object is awaiting deletion approval.
 - A second delete of the same object hits the per-object pending lock and is not
   filed twice.
 
+## Signals
+
+The package emits three Django signals over the request lifecycle so you can hook
+in your own side effects (notify reviewers, audit externally, …):
+
+| Signal             | Fired when                                                              |
+| ------------------ | ---------------------------------------------------------------------- |
+| `request_created`  | A pending request is filed — a diverted field edit, create, or delete. |
+| `request_approved` | A request is approved and applied to the target.                       |
+| `request_rejected` | A reviewer rejects a pending request.                                   |
+
+Each signal is sent with `sender=ChangeRequestField` and a `change_request`
+keyword argument holding the affected `ChangeRequestField` instance. Inspect
+`change_request.change_type` to distinguish create / update / delete.
+
+**Delivery is tied to the transaction.** Signals fire via
+`transaction.on_commit`, so a receiver only runs once the surrounding admin
+transaction actually commits — if approval rolls back (e.g. a `ConflictError`),
+nothing is emitted. Receivers therefore run *after* commit, outside the atomic
+block.
+
+```python
+from django.dispatch import receiver
+
+from django_approve.signals import request_approved, request_created, request_rejected
+
+
+@receiver(request_created)
+def notify_reviewers(sender, change_request, **kwargs):
+    # change_request.change_type is one of "create" / "update" / "delete"
+    send_review_email(change_request)
+
+
+@receiver(request_approved)
+def on_approved(sender, change_request, **kwargs):
+    ...
+
+
+@receiver(request_rejected)
+def on_rejected(sender, change_request, **kwargs):
+    ...
+```
+
+Connect receivers from your app's `AppConfig.ready()` (or any module imported at
+startup) so they are registered before the admin runs.
+
 ## Supported field types (v1)
 
 Any concrete, editable field is supported, with two serialization paths:
