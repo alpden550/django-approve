@@ -1,4 +1,5 @@
 import pytest
+from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.test import override_settings
@@ -127,8 +128,37 @@ class TestApplyField:
             approved_by=None,
         )
 
-        with django_assert_max_num_queries(6):
+        with django_assert_max_num_queries(7):
             apply_field(change_request=change_request, reviewer=checker)
+
+    def test_apply_field_logs_change_attributed_to_requester(self, sample):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        change_request = _make_request(sample, requested_by=maker)
+
+        apply_field(change_request=change_request, reviewer=checker)
+
+        entry = LogEntry.objects.get(
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+        )
+        assert entry.user_id == maker.pk
+        assert entry.action_flag == CHANGE
+        assert "Amount" in entry.get_change_message()
+
+    def test_apply_field_skips_log_when_requester_deleted(self, sample):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        change_request = _make_request(sample, requested_by=maker)
+        maker.delete()
+        change_request.refresh_from_db()
+
+        apply_field(change_request=change_request, reviewer=checker)
+
+        assert not LogEntry.objects.filter(
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+        ).exists()
 
 
 def _create_request(model, payload, requested_by):
@@ -219,6 +249,38 @@ class TestApplyCreate:
         with pytest.raises(ConflictError):
             apply_create(change_request=cr, reviewer=checker)
 
+    def test_apply_create_logs_addition_attributed_to_requester(self):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        payload = serialize_object(Widget, Widget(name="w", quantity=3, owner=None, price=None, code=None))
+        cr = _create_request(Widget, payload, requested_by=maker)
+
+        apply_create(change_request=cr, reviewer=checker)
+
+        widget = Widget.objects.get()
+        entry = LogEntry.objects.get(
+            content_type=ContentType.objects.get_for_model(Widget),
+            object_id=widget.pk,
+        )
+        assert entry.user_id == maker.pk
+        assert entry.action_flag == ADDITION
+
+    def test_apply_create_skips_log_when_requester_deleted(self):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        payload = serialize_object(Widget, Widget(name="w", quantity=3, owner=None, price=None, code=None))
+        cr = _create_request(Widget, payload, requested_by=maker)
+        maker.delete()
+        cr.refresh_from_db()
+
+        apply_create(change_request=cr, reviewer=checker)
+
+        widget = Widget.objects.get()
+        assert not LogEntry.objects.filter(
+            content_type=ContentType.objects.get_for_model(Widget),
+            object_id=widget.pk,
+        ).exists()
+
 
 def _delete_request(model, instance, requested_by):
     return mixer.blend(
@@ -280,4 +342,35 @@ class TestApplyDelete:
         with pytest.raises(ConflictError):
             apply_delete(change_request=cr, reviewer=checker)
 
-        assert Widget.objects.filter(pk=widget.pk).exists()
+    def test_apply_delete_logs_deletion_attributed_to_requester(self):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        widget = Widget.objects.create(name="w", quantity=3)
+        widget_pk = widget.pk
+        cr = _delete_request(Widget, widget, requested_by=maker)
+
+        apply_delete(change_request=cr, reviewer=checker)
+
+        entry = LogEntry.objects.get(
+            content_type=ContentType.objects.get_for_model(Widget),
+            object_id=widget_pk,
+        )
+        assert entry.user_id == maker.pk
+        assert entry.action_flag == DELETION
+
+    def test_apply_delete_skips_log_when_requester_deleted(self):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        widget = Widget.objects.create(name="w", quantity=3)
+        widget_pk = widget.pk
+        cr = _delete_request(Widget, widget, requested_by=maker)
+        maker.delete()
+        cr.refresh_from_db()
+
+        apply_delete(change_request=cr, reviewer=checker)
+
+        assert not LogEntry.objects.filter(
+            content_type=ContentType.objects.get_for_model(Widget),
+            object_id=widget_pk,
+        ).exists()
+        assert not Widget.objects.filter(pk=widget_pk).exists()

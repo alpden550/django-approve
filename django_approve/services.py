@@ -1,8 +1,10 @@
 from typing import Any
 
+from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
 from django.contrib.auth.models import AbstractBaseUser
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, models, transaction
+from django.utils.text import capfirst
 
 from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
@@ -13,6 +15,25 @@ from django_approve.serializers import (
     deserialize_value,
     serialize_value,
 )
+
+
+def _log_target_action(
+    change_request: ChangeRequestField,
+    obj: models.Model,
+    action_flag: int,
+    change_message: list[dict[str, Any]] | str,
+) -> None:
+    user_id = change_request.requested_by_id  # pyrefly: ignore [missing-attribute]
+    if user_id is None:
+        return
+
+    LogEntry.objects.log_actions(
+        user_id=user_id,
+        queryset=[obj],
+        action_flag=action_flag,
+        change_message=change_message,
+        single_object=True,
+    )
 
 
 def _lock_target(target_cls: type[models.Model], object_id: int | None, field_name: str) -> models.Model:
@@ -63,6 +84,7 @@ def apply_field(change_request: ChangeRequestField, reviewer: AbstractBaseUser) 
         raise ConflictError(msg) from exc
     setattr(obj, attr, value)
     obj.save(update_fields=[attr])
+    _log_target_action(change_request, obj, CHANGE, [{"changed": {"fields": [capfirst(field.verbose_name)]}}])
 
 
 def build_create_instance(model: type[models.Model], payload: dict[str, Any]) -> models.Model:
@@ -95,6 +117,7 @@ def apply_create(change_request: ChangeRequestField, reviewer: AbstractBaseUser)
 
     change_request.object_id = obj.pk
     change_request.save(update_fields=["object_id", "updated"])
+    _log_target_action(change_request, obj, ADDITION, [{"added": {}}])
 
 
 @transaction.atomic
@@ -103,6 +126,7 @@ def apply_delete(change_request: ChangeRequestField, reviewer: AbstractBaseUser)
 
     target_cls = change_request.content_type.model_class()  # pyrefly: ignore [missing-attribute]
     obj = _lock_target(target_cls, change_request.object_id, "")
+    _log_target_action(change_request, obj, DELETION, "")
     obj.delete()
 
 
