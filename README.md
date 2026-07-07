@@ -1,9 +1,9 @@
 # django-approve-flow
 
-> Moderate edits in the Django admin — a change to a tracked model field isn't
-> saved directly, it waits for a second person's approval (four-eyes /
-> maker-checker). Object **creation** and **deletion** can be gated the same
-> way (opt-in per setting).
+> Moderate edits, creation and deletion in the Django admin — a change to a
+> tracked model field, or the creation/deletion of a tracked model's object,
+> isn't applied directly, it waits for a second person's approval (four-eyes /
+> maker-checker). Each is opt-in **per model**.
 
 [![CI](https://github.com/alpden550/django-approve/actions/workflows/ci.yml/badge.svg)](https://github.com/alpden550/django-approve/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/django-approve-flow.svg)](https://pypi.org/project/django-approve-flow/)
@@ -25,7 +25,8 @@ UX artifact (one "Submitted for approval: a, b, c" message).
 4. A **reviewer** approves or rejects each request — per field, independently.
 
 Beyond field edits, you can optionally gate **creating** and **deleting** whole
-objects behind the same approval flow (same tracked-field gate) — see
+objects behind the same approval flow — enabled independently, per model, via
+`track_create` / `track_delete` on that model's `ApprovalConfig` — see
 [Create approval](#settings) and [Delete approval](#delete-approval).
 
 See [Screenshots](#screenshots) for what this looks like in the admin.
