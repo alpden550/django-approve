@@ -8,7 +8,7 @@
 [![CI](https://github.com/alpden550/django-approve/actions/workflows/ci.yml/badge.svg)](https://github.com/alpden550/django-approve/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/django-approve-flow.svg)](https://pypi.org/project/django-approve-flow/)
 [![Python versions](https://img.shields.io/pypi/pyversions/django-approve-flow.svg)](https://pypi.org/project/django-approve-flow/)
-[![Django](https://img.shields.io/badge/django-5%2B-092e20.svg)](https://www.djangoproject.com/)
+[![Django](https://img.shields.io/badge/django-5.1%2B-092e20.svg)](https://www.djangoproject.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 **Granularity is per field, not per object.** A single save touching three
@@ -241,14 +241,15 @@ noting the object is awaiting deletion approval.
 
 ## Signals
 
-The package emits three Django signals over the request lifecycle so you can hook
+The package emits four Django signals over the request lifecycle so you can hook
 in your own side effects (notify reviewers, audit externally, …):
 
-| Signal             | Fired when                                                              |
-| ------------------ | ---------------------------------------------------------------------- |
-| `request_created`  | A pending request is filed — a diverted field edit, create, or delete. |
-| `request_approved` | A request is approved and applied to the target.                       |
-| `request_rejected` | A reviewer rejects a pending request.                                   |
+| Signal              | Fired when                                                              |
+| ------------------- | ---------------------------------------------------------------------- |
+| `request_created`   | A pending request is filed — a diverted field edit, create, or delete. |
+| `request_approved`  | A request is approved and applied to the target.                       |
+| `request_rejected`  | A reviewer rejects a pending request.                                   |
+| `request_cancelled` | The author withdraws their own pending request.                        |
 
 Each signal is sent with `sender=ChangeRequestField` and a `change_request`
 keyword argument holding the affected `ChangeRequestField` instance. Inspect

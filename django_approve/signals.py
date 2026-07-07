@@ -16,6 +16,7 @@ from django_approve.registry import registry
 request_created = Signal()
 request_approved = Signal()
 request_rejected = Signal()
+request_cancelled = Signal()
 
 
 def emit_on_commit(signal: Signal, change_request: ChangeRequestField) -> None:

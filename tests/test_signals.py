@@ -211,19 +211,22 @@ class TestRequestSignals:
 
     @pytest.fixture
     def sink(self):
-        events: dict[str, list[ChangeRequestField]] = {"created": [], "approved": [], "rejected": []}
+        events: dict[str, list[ChangeRequestField]] = {"created": [], "approved": [], "rejected": [], "cancelled": []}
         handlers = {
             "created": lambda sender, change_request, **kw: events["created"].append(change_request),
             "approved": lambda sender, change_request, **kw: events["approved"].append(change_request),
             "rejected": lambda sender, change_request, **kw: events["rejected"].append(change_request),
+            "cancelled": lambda sender, change_request, **kw: events["cancelled"].append(change_request),
         }
         signals.request_created.connect(handlers["created"], weak=False)
         signals.request_approved.connect(handlers["approved"], weak=False)
         signals.request_rejected.connect(handlers["rejected"], weak=False)
+        signals.request_cancelled.connect(handlers["cancelled"], weak=False)
         yield events
         signals.request_created.disconnect(handlers["created"])
         signals.request_approved.disconnect(handlers["approved"])
         signals.request_rejected.disconnect(handlers["rejected"])
+        signals.request_cancelled.disconnect(handlers["cancelled"])
 
     def _pending_update(self, maker):
         sample = mixer.blend(Sample, amount=OLD_AMOUNT)
@@ -315,3 +318,15 @@ class TestRequestSignals:
         assert len(sink["rejected"]) == 1
         change_request.refresh_from_db()
         assert change_request.status == ApprovalStatusChoices.REJECTED
+
+    def test_author_cancel_emits_cancelled(self, change_admin, maker, sink, django_capture_on_commit_callbacks):
+        change_request = self._pending_update(maker)
+        change_request.status = ApprovalStatusChoices.CANCELLED
+        form = _FakeForm(changed_data=["status"], cleaned_data={})
+
+        with django_capture_on_commit_callbacks(execute=True):
+            change_admin.save_model(_admin_request(maker, post=True), change_request, form, change=True)
+
+        assert len(sink["cancelled"]) == 1
+        assert sink["approved"] == []
+        assert sink["rejected"] == []

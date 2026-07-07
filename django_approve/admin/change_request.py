@@ -13,7 +13,12 @@ from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.exceptions import ConflictError, SelfApprovalError
 from django_approve.models.change_request import ChangeRequestField
 from django_approve.services import apply_change
-from django_approve.signals import emit_on_commit, request_approved, request_rejected
+from django_approve.signals import (
+    emit_on_commit,
+    request_approved,
+    request_cancelled,
+    request_rejected,
+)
 
 
 @admin.register(ChangeRequestField)
@@ -179,6 +184,8 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
                 emit_on_commit(request_approved, change_request)
             case ApprovalStatusChoices.REJECTED:
                 emit_on_commit(request_rejected, change_request)
+            case ApprovalStatusChoices.CANCELLED:
+                emit_on_commit(request_cancelled, change_request)
 
     @staticmethod
     def _apply_one(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> str:
@@ -212,7 +219,10 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
     def reject(self, request: HttpRequest, queryset: QuerySet[ChangeRequestField]) -> None:
         pending = list(queryset.filter(status=ApprovalStatusChoices.PENDING))
         with transaction.atomic():
-            ChangeRequestField.objects.filter(pk__in=[cr.pk for cr in pending]).update(
+            rejected = ChangeRequestField.objects.filter(
+                pk__in=[cr.pk for cr in pending],
+                status=ApprovalStatusChoices.PENDING,
+            ).update(
                 status=ApprovalStatusChoices.REJECTED,
                 approved_by=request.user,
                 updated=timezone.now(),
@@ -221,4 +231,4 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
                 change_request.status = ApprovalStatusChoices.REJECTED
                 change_request.approved_by = request.user  # pyrefly: ignore [bad-assignment]
                 emit_on_commit(request_rejected, change_request)
-        self.message_user(request, f"Rejected: {len(pending)}")
+        self.message_user(request, f"Rejected: {rejected}")
