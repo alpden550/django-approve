@@ -259,6 +259,7 @@ class TestApprovalAdminMixinCreate:
             content_type=ContentType.objects.get_for_model(Widget),
             tracked_fields=["name", "quantity"],
             is_enabled=True,
+            track_create=True,
         )
 
     @pytest.fixture
@@ -268,7 +269,6 @@ class TestApprovalAdminMixinCreate:
     def _unsaved_widget(self):
         return Widget(name="w", quantity=3, owner=None, price=None, code=None)
 
-    @override_settings(APPROVE_REQUIRE_CREATE_APPROVAL=True)
     def test_add_is_diverted_to_pending_create(self, widget_admin, tracked_widget, maker):
         obj = self._unsaved_widget()
         form = _FakeForm(changed_data=[], cleaned_data={})
@@ -284,18 +284,25 @@ class TestApprovalAdminMixinCreate:
         assert cr.requested_by == maker
         assert request._approval_diverted is True
 
-    @override_settings(APPROVE_REQUIRE_CREATE_APPROVAL=False)
-    def test_add_writes_object_when_flag_off(self, widget_admin, tracked_widget, maker):
+    def test_add_writes_object_when_track_create_off(self, widget_admin, monkeypatch, maker):
+        reg = ApprovalRegistry()
+        reg.register(Widget)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
+        ApprovalConfig.objects.create(
+            content_type=ContentType.objects.get_for_model(Widget),
+            tracked_fields=["name"],
+            is_enabled=True,
+            track_create=False,
+        )
         obj = self._unsaved_widget()
-        form = _FakeForm(changed_data=[], cleaned_data={})
 
-        widget_admin.save_model(_request_as(maker), obj, form, change=False)
+        widget_admin.save_model(_request_as(maker), obj, _FakeForm([], {}), change=False)
 
         assert obj.pk is not None
         assert Widget.objects.count() == 1
         assert not ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.CREATE).exists()
 
-    @override_settings(APPROVE_REQUIRE_CREATE_APPROVAL=True)
     def test_add_writes_object_when_model_untracked(self, widget_admin, maker):
         obj = self._unsaved_widget()
         form = _FakeForm(changed_data=[], cleaned_data={})
@@ -305,26 +312,25 @@ class TestApprovalAdminMixinCreate:
         assert Widget.objects.count() == 1
         assert not ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.CREATE).exists()
 
-    @override_settings(APPROVE_REQUIRE_CREATE_APPROVAL=True)
-    def test_add_writes_object_when_no_fields_tracked(self, widget_admin, monkeypatch, maker):
+    def test_add_diverted_when_track_create_and_no_fields(self, widget_admin, monkeypatch, maker):
         reg = ApprovalRegistry()
         reg.register(Widget)
         monkeypatch.setattr("django_approve.fields.registry", reg)
         monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
-        mixer.blend(
-            ApprovalConfig,
+        ApprovalConfig.objects.create(
             content_type=ContentType.objects.get_for_model(Widget),
             tracked_fields=[],
             is_enabled=True,
+            track_create=True,
         )
         obj = self._unsaved_widget()
 
         widget_admin.save_model(_request_as(maker), obj, _FakeForm([], {}), change=False)
 
-        assert Widget.objects.count() == 1
-        assert not ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.CREATE).exists()
+        assert obj.pk is None
+        assert not Widget.objects.exists()
+        assert ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.CREATE).count() == 1
 
-    @override_settings(APPROVE_REQUIRE_CREATE_APPROVAL=True)
     def test_duplicate_create_submit_warns_and_does_not_double(self, widget_admin, tracked_widget, maker):
         payload = serialize_object(Widget, self._unsaved_widget())
         mixer.blend(
@@ -348,7 +354,6 @@ class TestApprovalAdminMixinCreate:
         warnings = [m.message for m in request._messages]
         assert any("approval" in str(message).lower() for message in warnings)
 
-    @override_settings(APPROVE_REQUIRE_CREATE_APPROVAL=True)
     def test_response_add_redirects_to_changelist_when_diverted(self, widget_admin, tracked_widget, maker):
         request = _request_as(maker)
         request._approval_diverted = True
@@ -376,7 +381,6 @@ class TestApprovalAdminMixinCreate:
         assert captured["name"] == "staff:tests_widget_changelist"
         assert response.status_code == HTTPStatus.FOUND
 
-    @override_settings(APPROVE_REQUIRE_CREATE_APPROVAL=True)
     def test_add_rejected_when_payload_cannot_be_reconstructed(self, monkeypatch, maker):
         reg = ApprovalRegistry()
         reg.register(Sample)
@@ -387,6 +391,7 @@ class TestApprovalAdminMixinCreate:
             content_type=ContentType.objects.get_for_model(Sample),
             tracked_fields=["name", "amount"],
             is_enabled=True,
+            track_create=True,
         )
         sample_admin = SampleAdmin(Sample, AdminSite())
         obj = Sample(name="s", amount=1, owner=maker)  # required FileField `attachment` cannot be snapshotted
@@ -399,7 +404,6 @@ class TestApprovalAdminMixinCreate:
         errors = [str(message.message) for message in request._messages]
         assert any("Cannot submit for approval" in error for error in errors)
 
-    @override_settings(APPROVE_REQUIRE_CREATE_APPROVAL=True)
     def test_response_add_redirects_to_form_on_approval_error(self, widget_admin, maker):
         request = _request_as(maker)
         request._approval_diverted = True
@@ -542,13 +546,13 @@ class TestApprovalAdminMixinDeleteSingle:
             content_type=ContentType.objects.get_for_model(Widget),
             tracked_fields=["name", "quantity"],
             is_enabled=True,
+            track_delete=True,
         )
 
     @pytest.fixture
     def maker(self):
         return mixer.blend("auth.User")
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_delete_is_diverted_to_pending_delete(self, widget_admin, tracked_widget, maker):
         widget = Widget.objects.create(name="w", quantity=3)
         request = _request_as(maker)
@@ -563,8 +567,17 @@ class TestApprovalAdminMixinDeleteSingle:
         assert cr.requested_by == maker
         assert request._approval_diverted is True
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=False)
-    def test_delete_removes_object_when_flag_off(self, widget_admin, tracked_widget, maker):
+    def test_delete_removes_object_when_track_delete_off(self, widget_admin, monkeypatch, maker):
+        reg = ApprovalRegistry()
+        reg.register(Widget)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
+        ApprovalConfig.objects.create(
+            content_type=ContentType.objects.get_for_model(Widget),
+            tracked_fields=["name"],
+            is_enabled=True,
+            track_delete=False,
+        )
         widget = Widget.objects.create(name="w", quantity=3)
 
         widget_admin.delete_model(_request_as(maker), widget)
@@ -572,7 +585,6 @@ class TestApprovalAdminMixinDeleteSingle:
         assert not Widget.objects.filter(pk=widget.pk).exists()
         assert not ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.DELETE).exists()
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_delete_removes_object_when_model_untracked(self, widget_admin, maker):
         widget = Widget.objects.create(name="w", quantity=3)
 
@@ -581,7 +593,6 @@ class TestApprovalAdminMixinDeleteSingle:
         assert not Widget.objects.filter(pk=widget.pk).exists()
         assert not ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.DELETE).exists()
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_duplicate_delete_warns_and_does_not_double(self, widget_admin, tracked_widget, maker):
         widget = Widget.objects.create(name="w", quantity=3)
         widget_admin.delete_model(_request_as(maker), widget)
@@ -593,7 +604,6 @@ class TestApprovalAdminMixinDeleteSingle:
         warnings = [m.message for m in request._messages]
         assert any("already awaiting approval" in str(m).lower() for m in warnings)
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_delete_blocked_when_pending_update_exists(self, widget_admin, tracked_widget, maker):
         widget = Widget.objects.create(name="w", quantity=3)
         ChangeRequestField.objects.create(
@@ -615,7 +625,6 @@ class TestApprovalAdminMixinDeleteSingle:
         warnings = [str(m.message) for m in request._messages]
         assert any("field changes awaiting approval" in m for m in warnings)
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_response_delete_redirects_to_changelist_when_diverted(self, widget_admin, tracked_widget, maker):
         request = _request_as(maker)
         request._approval_diverted = True
@@ -625,7 +634,6 @@ class TestApprovalAdminMixinDeleteSingle:
         assert response.status_code == HTTPStatus.FOUND
         assert response.url.endswith("/tests/widget/")
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_log_deletions_suppressed_when_gated(self, widget_admin, tracked_widget, maker):
         widget = Widget.objects.create(name="w", quantity=3)
 
@@ -633,7 +641,6 @@ class TestApprovalAdminMixinDeleteSingle:
 
         assert not LogEntry.objects.filter(action_flag=DELETION).exists()
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_log_deletions_recorded_when_model_untracked(self, widget_admin, maker):
         widget = Widget.objects.create(name="w", quantity=3)
 
@@ -659,13 +666,13 @@ class TestApprovalAdminMixinDeleteBulk:
             content_type=ContentType.objects.get_for_model(Widget),
             tracked_fields=["name", "quantity"],
             is_enabled=True,
+            track_delete=True,
         )
 
     @pytest.fixture
     def maker(self):
         return mixer.blend("auth.User", is_staff=True, is_superuser=True)
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_bulk_confirmed_diverts_all_and_deletes_nothing(self, widget_admin, tracked_widget, maker):
         w1 = Widget.objects.create(name="a", quantity=1)
         w2 = Widget.objects.create(name="b", quantity=2)
@@ -680,7 +687,6 @@ class TestApprovalAdminMixinDeleteBulk:
         assert any("Submitted 2" in m for m in messages_sent)
         assert not any("Successfully deleted" in m for m in messages_sent)
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_bulk_skips_already_pending(self, widget_admin, tracked_widget, maker):
         Widget.objects.create(name="a", quantity=1)
         widget_admin._delete_selected_for_approval(_post_request(maker, {"post": "yes"}), Widget.objects.all())
@@ -692,7 +698,6 @@ class TestApprovalAdminMixinDeleteBulk:
         messages_sent = [str(m.message) for m in request._messages]
         assert any("skipped 1" in m for m in messages_sent)
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_bulk_blocks_objects_with_pending_updates(self, widget_admin, tracked_widget, maker):
         clean = Widget.objects.create(name="a", quantity=1)
         dirty = Widget.objects.create(name="b", quantity=2)
@@ -716,13 +721,21 @@ class TestApprovalAdminMixinDeleteBulk:
         messages_sent = [str(m.message) for m in request._messages]
         assert any("blocked 1" in m for m in messages_sent)
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=True)
     def test_get_actions_replaces_delete_selected_when_tracked(self, widget_admin, tracked_widget, maker):
         actions = widget_admin.get_actions(_request_as(maker))
         assert actions["delete_selected"][0].__name__ == "_delete_selected_for_approval"
 
-    @override_settings(APPROVE_REQUIRE_DELETE_APPROVAL=False)
-    def test_get_actions_keeps_default_when_flag_off(self, widget_admin, tracked_widget, maker):
+    def test_get_actions_keeps_default_when_track_delete_off(self, widget_admin, monkeypatch, maker):
+        reg = ApprovalRegistry()
+        reg.register(Widget)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
+        ApprovalConfig.objects.create(
+            content_type=ContentType.objects.get_for_model(Widget),
+            tracked_fields=["name"],
+            is_enabled=True,
+            track_delete=False,
+        )
         actions = widget_admin.get_actions(_request_as(maker))
         assert actions["delete_selected"][0].__name__ != "_delete_selected_for_approval"
 

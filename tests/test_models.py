@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
-from django_approve.models import ChangeRequestField
+from django_approve.models import ApprovalConfig, ChangeRequestField
 from tests.models import Sample
 
 
@@ -209,3 +209,12 @@ class TestChangeRequestDeleteConstraints:
                 change_type=ChangeTypeChoices.DELETE,
                 payload={"amount": 2},
             )
+
+
+@pytest.mark.django_db
+class TestApprovalConfigObjectFlags:
+    def test_track_flags_default_to_false(self):
+        config = ApprovalConfig.objects.create(content_type=_ct())
+
+        assert config.track_create is False
+        assert config.track_delete is False

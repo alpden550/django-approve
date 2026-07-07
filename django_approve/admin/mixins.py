@@ -10,9 +10,8 @@ from django.db.models import Model
 from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 
-from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
-from django_approve.fields import get_tracked_fields
+from django_approve.fields import get_tracked_fields, tracks_create, tracks_delete
 from django_approve.models import ChangeRequestField
 from django_approve.registry import registry
 from django_approve.serializers import (
@@ -95,7 +94,7 @@ class ApprovalAdminMixin(_Base):
 
     def save_model(self, request, obj, form, change) -> None:
         if not change:
-            if conf.REQUIRE_CREATE_APPROVAL and self._is_tracked(obj.__class__):
+            if self._tracks_create(obj.__class__):
                 self._divert_create(request, obj)
                 return
             super().save_model(request, obj, form, change)
@@ -155,10 +154,12 @@ class ApprovalAdminMixin(_Base):
         return True
 
     @staticmethod
-    def _is_tracked(model: type[Model]) -> bool:
-        if not registry.is_registered(model):
-            return False
-        return bool(get_tracked_fields(model))
+    def _tracks_create(model: type[Model]) -> bool:
+        return registry.is_registered(model) and tracks_create(model)
+
+    @staticmethod
+    def _tracks_delete(model: type[Model]) -> bool:
+        return registry.is_registered(model) and tracks_delete(model)
 
     def _divert_create(self, request, obj) -> None:
         request._approval_diverted = True
@@ -218,7 +219,7 @@ class ApprovalAdminMixin(_Base):
         return True
 
     def delete_model(self, request, obj) -> None:
-        if not (conf.REQUIRE_DELETE_APPROVAL and self._is_tracked(obj.__class__)):
+        if not self._tracks_delete(obj.__class__):
             super().delete_model(request, obj)
             return
 
@@ -281,7 +282,7 @@ class ApprovalAdminMixin(_Base):
 
     def get_actions(self, request):
         actions = super().get_actions(request)
-        gated = conf.REQUIRE_DELETE_APPROVAL and self._is_tracked(self.model)
+        gated = self._tracks_delete(self.model)
         if gated and "delete_selected" in actions:
             actions["delete_selected"] = (  # pyrefly: ignore [unsupported-operation]
                 type(self)._delete_selected_for_approval,
@@ -301,7 +302,7 @@ class ApprovalAdminMixin(_Base):
         return super().log_addition(request, obj, message)
 
     def log_deletions(self, request, queryset):  # pyrefly: ignore [bad-override]
-        if conf.REQUIRE_DELETE_APPROVAL and self._is_tracked(self.model):
+        if self._tracks_delete(self.model):
             return None
         return super().log_deletions(request, queryset)
 

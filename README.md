@@ -1,9 +1,9 @@
 # django-approve-flow
 
-> Moderate edits in the Django admin — a change to a tracked model field isn't
-> saved directly, it waits for a second person's approval (four-eyes /
-> maker-checker). Object **creation** and **deletion** can be gated the same
-> way (opt-in per setting).
+> Moderate edits, creation and deletion in the Django admin — a change to a
+> tracked model field, or the creation/deletion of a tracked model's object,
+> isn't applied directly, it waits for a second person's approval (four-eyes /
+> maker-checker). Each is opt-in **per model**.
 
 [![CI](https://github.com/alpden550/django-approve/actions/workflows/ci.yml/badge.svg)](https://github.com/alpden550/django-approve/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/django-approve-flow.svg)](https://pypi.org/project/django-approve-flow/)
@@ -25,7 +25,8 @@ UX artifact (one "Submitted for approval: a, b, c" message).
 4. A **reviewer** approves or rejects each request — per field, independently.
 
 Beyond field edits, you can optionally gate **creating** and **deleting** whole
-objects behind the same approval flow (same tracked-field gate) — see
+objects behind the same approval flow — enabled independently, per model, via
+`track_create` / `track_delete` on that model's `ApprovalConfig` — see
 [Create approval](#settings) and [Delete approval](#delete-approval).
 
 See [Screenshots](#screenshots) for what this looks like in the admin.
@@ -183,18 +184,20 @@ All settings are optional; defaults are shown.
 APPROVE_AUTO_CREATE_GROUP = True        # create/maintain the Approvals group via post_migrate
 APPROVE_GROUP_NAME = "Approvals"        # group name; membership = reviewer
 APPROVE_REQUIRE_DIFFERENT_USER = True   # four-eyes: block self-approval (SelfApprovalError)
-APPROVE_REQUIRE_CREATE_APPROVAL = False # gate object creation behind approval (see below)
-APPROVE_REQUIRE_DELETE_APPROVAL = False # gate object deletion behind approval (see below)
 ```
 
 `APPROVE_AUTO_CREATE_GROUP` only controls whether the package manages the
 group's permissions on `migrate`; it never adds or removes users.
 
-When `APPROVE_REQUIRE_CREATE_APPROVAL` is on, submitting the admin *add* form
-for a model that has at least one tracked field does not write the object; it
-creates a single pending create request snapshotting all fields. The object is
-written only when a reviewer approves. A model with no tracked fields is created
-normally — create approval follows the same `tracked_fields` gate as updates.
+Create and delete approval are not global settings — they are enabled **per
+model** via `track_create` / `track_delete` on that model's `ApprovalConfig`
+(admin). `is_enabled` on the config is the per-model master switch: turning it
+off stops field, create, and delete approval for that model at once.
+
+When **track create** is on, submitting the admin *add* form does not write the
+object; it creates a single pending create request snapshotting all fields. The
+object is written only when a reviewer approves. This is independent of
+`tracked_fields` — a model can gate creation with an empty tracked-fields list.
 
 ### Create-approval limitations (v1)
 
@@ -211,15 +214,15 @@ normally — create approval follows the same `tracked_fields` gate as updates.
 
 ## Delete approval
 
-When `APPROVE_REQUIRE_DELETE_APPROVAL` is on, deleting a tracked model through
-the admin does not remove the object; it creates a single pending delete request
-that snapshots the object's fields into `payload`. Both the single-object delete
-and the bulk **Delete selected** action are diverted — on the bulk action
-Django's standard confirmation page is shown first, and the request is filed only
-after confirmation. The object is removed only when a reviewer approves; the
-snapshot is shown to the reviewer so they can see what will be deleted. Delete
-approval follows the same gate as create/update: the model must be registered
-**and** have at least one tracked field.
+When **track delete** is on (per model, on `ApprovalConfig`), deleting that
+model through the admin does not remove the object; it creates a single pending
+delete request that snapshots the object's fields into `payload`. Both the
+single-object delete and the bulk **Delete selected** action are diverted — on
+the bulk action Django's standard confirmation page is shown first, and the
+request is filed only after confirmation. The object is removed only when a
+reviewer approves; the snapshot is shown to the reviewer so they can see what
+will be deleted. Delete approval is independent of `tracked_fields` and of
+create approval — each model decides its own combination.
 
 While a delete request is pending, the target's admin change-form is frozen — all
 fields become read-only and the Save / Delete buttons are hidden, with a banner

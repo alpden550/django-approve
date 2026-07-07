@@ -3,9 +3,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.db.models import Field
 
+from django_approve.cons import ObjectApprovalFlags
+from django_approve.models import ApprovalConfig
 from django_approve.registry import registry
 
 UNSUPPORTED_FIELDS = (models.FileField,)
@@ -40,11 +43,7 @@ def prune_tracked_fields(model: type[models.Model], tracked_fields: Iterable[str
 
 
 def get_tracked_fields(model: type[models.Model]) -> list[str]:
-    """Return the model's pruned tracked fields, or an empty list if no enabled config exists."""
-
-    from django.contrib.contenttypes.models import ContentType  # noqa: PLC0415
-
-    from django_approve.models import ApprovalConfig  # noqa: PLC0415
+    """Return the model's pruned tracked fields or an empty list if no enabled config exists."""
 
     ct = ContentType.objects.get_for_model(model)
     config = ApprovalConfig.objects.filter(content_type=ct, is_enabled=True).only("tracked_fields").first()
@@ -52,3 +51,24 @@ def get_tracked_fields(model: type[models.Model]) -> list[str]:
         return []
 
     return prune_tracked_fields(model=model, tracked_fields=config.tracked_fields)
+
+
+def _get_object_approval_flags(model: type[models.Model]) -> ObjectApprovalFlags:
+    """Return the model's create/delete approval flags from its enabled config, else all-False."""
+
+    ct = ContentType.objects.get_for_model(model)
+    config = (
+        ApprovalConfig.objects.filter(content_type=ct, is_enabled=True).only("track_create", "track_delete").first()
+    )
+    if config is None:
+        return ObjectApprovalFlags(track_create=False, track_delete=False)
+
+    return ObjectApprovalFlags(track_create=config.track_create, track_delete=config.track_delete)
+
+
+def tracks_create(model: type[models.Model]) -> bool:
+    return _get_object_approval_flags(model).track_create
+
+
+def tracks_delete(model: type[models.Model]) -> bool:
+    return _get_object_approval_flags(model).track_delete
