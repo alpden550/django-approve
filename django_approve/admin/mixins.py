@@ -307,6 +307,11 @@ class ApprovalAdminMixin(_Base):
             return None
         return super().log_deletions(request, queryset)
 
+    def log_change(self, request, obj, message):  # pyrefly: ignore [bad-override]
+        if getattr(request, "_diverted_field_names", None) and not message:
+            return None
+        return super().log_change(request, obj, message)
+
     def construct_change_message(self, request, form, formsets, add):  # pyrefly: ignore [bad-override]
         diverted = getattr(request, "_diverted_field_names", None)
         if add or not diverted:
