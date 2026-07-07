@@ -3,10 +3,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.db.models import Field
 
 from django_approve.cons import ObjectApprovalFlags
+from django_approve.models import ApprovalConfig
 from django_approve.registry import registry
 
 UNSUPPORTED_FIELDS = (models.FileField,)
@@ -43,10 +45,6 @@ def prune_tracked_fields(model: type[models.Model], tracked_fields: Iterable[str
 def get_tracked_fields(model: type[models.Model]) -> list[str]:
     """Return the model's pruned tracked fields or an empty list if no enabled config exists."""
 
-    from django.contrib.contenttypes.models import ContentType  # noqa: PLC0415
-
-    from django_approve.models import ApprovalConfig  # noqa: PLC0415
-
     ct = ContentType.objects.get_for_model(model)
     config = ApprovalConfig.objects.filter(content_type=ct, is_enabled=True).only("tracked_fields").first()
     if config is None:
@@ -57,10 +55,6 @@ def get_tracked_fields(model: type[models.Model]) -> list[str]:
 
 def _get_object_approval_flags(model: type[models.Model]) -> ObjectApprovalFlags:
     """Return the model's create/delete approval flags from its enabled config, else all-False."""
-
-    from django.contrib.contenttypes.models import ContentType  # noqa: PLC0415
-
-    from django_approve.models import ApprovalConfig  # noqa: PLC0415
 
     ct = ContentType.objects.get_for_model(model)
     config = (
