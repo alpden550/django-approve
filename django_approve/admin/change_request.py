@@ -223,18 +223,21 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
     @admin.action(description="Reject selected change requests")
     def reject(self, request: HttpRequest, queryset: QuerySet[ChangeRequestField]) -> None:
-        pending = list(queryset.filter(status=ApprovalStatusChoices.PENDING))
+        ids = list(queryset.filter(status=ApprovalStatusChoices.PENDING).values_list("pk", flat=True))
         with transaction.atomic():
-            rejected = ChangeRequestField.objects.filter(
-                pk__in=[cr.pk for cr in pending],
-                status=ApprovalStatusChoices.PENDING,
-            ).update(
+            locked = list(
+                ChangeRequestField.objects.select_for_update().filter(
+                    pk__in=ids,
+                    status=ApprovalStatusChoices.PENDING,
+                ),
+            )
+            ChangeRequestField.objects.filter(pk__in=[cr.pk for cr in locked]).update(
                 status=ApprovalStatusChoices.REJECTED,
                 approved_by=request.user,
                 updated=timezone.now(),
             )
-            for change_request in pending:
+            for change_request in locked:
                 change_request.status = ApprovalStatusChoices.REJECTED
                 change_request.approved_by = request.user  # pyrefly: ignore [bad-assignment]
                 emit_on_commit(request_rejected, change_request)
-        self.message_user(request, f"Rejected: {rejected}")
+        self.message_user(request, f"Rejected: {len(locked)}")
