@@ -6,6 +6,7 @@ from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.admin.sites import AdminSite
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
+from django.db.models.signals import post_delete
 from django.test import RequestFactory, override_settings
 from mixer.backend.django import mixer
 
@@ -15,6 +16,7 @@ from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.models import ApprovalConfig, ChangeRequestField
 from django_approve.registry import ApprovalRegistry
 from django_approve.serializers import compute_payload_hash, serialize_object
+from django_approve.signals import cleanup_orphan_requests
 from tests.models import Sample, Widget
 
 S = ApprovalStatusChoices
@@ -496,6 +498,32 @@ class TestChangeRequestFieldAdminCreate:
         assert ("name", "w") in ctx["payload_items"]
         assert ctx["payload_model"] == ContentType.objects.get_for_model(Widget).name
 
+    def test_payload_context_hides_empty_fields(self, change_admin):
+        maker = mixer.blend("auth.User")
+        cr = _pending_create(
+            Widget,
+            {"name": "w", "quantity": 0, "code": None, "owner": None, "price": None},
+            requested_by=maker,
+        )
+
+        items = dict(change_admin._payload_context(cr)["payload_items"])
+
+        assert items == {"name": "w", "quantity": 0}
+
+    def test_nonempty_payload_items_keeps_falsy_data_drops_empties(self, change_admin):
+        payload = {"a": None, "b": "", "c": [], "d": {}, "zero": 0, "flag": False, "text": "x"}
+
+        assert change_admin._nonempty_payload_items(payload) == [("zero", 0), ("flag", False), ("text", "x")]
+
+    def test_payload_summary_hides_empty_fields(self, change_admin):
+        maker = mixer.blend("auth.User")
+        cr = _pending_create(Widget, {"name": "w", "quantity": 3, "code": None}, requested_by=maker)
+
+        summary = change_admin.summary(cr)
+
+        assert "code" not in summary
+        assert "name=w" in summary
+
     def test_payload_context_empty_for_update(self, change_admin):
         maker = mixer.blend("auth.User")
         update_cr = _request_by(maker)
@@ -875,6 +903,9 @@ class TestDeleteApprovalIntegration:
         reg = ApprovalRegistry()
         reg.register(Widget)
         monkeypatch.setattr("django_approve.signals.registry", reg)
+        post_delete.connect(cleanup_orphan_requests, sender=Widget)
+        yield
+        post_delete.disconnect(cleanup_orphan_requests, sender=Widget)
 
     def test_approving_delete_removes_object_and_marks_row_approved(self, change_admin, registered_widget):
         maker = mixer.blend("auth.User")

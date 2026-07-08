@@ -11,11 +11,6 @@
 [![Django](https://img.shields.io/badge/django-5.1%2B-092e20.svg)](https://www.djangoproject.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**Granularity is per field, not per object.** A single save touching three
-tracked fields creates three independent requests, each with its own status and
-its own reviewer. There is no batch / "change set" model — grouping is purely a
-UX artifact (one "Submitted for approval: a, b, c" message).
-
 ## How it works
 
 1. **Register** a model to make its fields *eligible* for approval.
@@ -24,12 +19,11 @@ UX artifact (one "Submitted for approval: a, b, c" message).
    request instead of writing the value.
 4. A **reviewer** approves or rejects each request — per field, independently.
 
-Beyond field edits, you can optionally gate **creating** and **deleting** whole
-objects behind the same approval flow — enabled independently, per model, via
-`track_create` / `track_delete` on that model's `ApprovalConfig` — see
-[Create approval](#settings) and [Delete approval](#delete-approval).
-
-See [Screenshots](#screenshots) for what this looks like in the admin.
+Granularity is per field: one save touching three tracked fields files three
+independent requests, each approved on its own. Creating and deleting whole
+objects can be gated too — per model, via `track_create` / `track_delete` — see
+[Create approval](#create-approval) and [Delete approval](#delete-approval), or
+[Screenshots](#screenshots) for how it looks in the admin.
 
 ## Installation
 
@@ -45,15 +39,14 @@ INSTALLED_APPS = [
 ]
 ```
 
-The admin ships a CSS asset, so `django.contrib.staticfiles` must be enabled
-and static files configured. At minimum:
+The admin ships a CSS asset, so `django.contrib.staticfiles` must be enabled:
 
 ```python
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"  # required for `collectstatic`
 ```
 
-Run `collectstatic` when deploying so the stylesheet is served.
+Run `collectstatic` on deploy to serve the stylesheet.
 
 Run `migrate`. This creates the `ApprovalConfig` / `ChangeRequestField` tables,
 syncs an `ApprovalConfig` row per registered model, and creates the `Approvals`
@@ -131,19 +124,15 @@ class EmployeeAdmin(ApprovalAdminMixin, admin.ModelAdmin):
 From here on, editing a tracked field through this admin no longer writes it
 directly:
 
-- The change is diverted into a `ChangeRequestField(status=pending)` with the
-  old / new value serialized, and the in-memory value is reverted before
-  saving. Untracked fields save normally in the same request.
-- While a request is pending, the field is locked (`get_readonly_fields`) and
-  the change form shows a "Pending approval" block above it.
-- A reviewer (member of the `Approvals` group) sees a banner on the admin
-  index, then works through pending rows in the `ChangeRequestField` changelist
-  — **Approve** or **Reject**, per field, independently. Both are also
-  available as bulk actions: select multiple pending rows and run **Approve
-  selected** / **Reject selected** in one go.
-- While any field change is pending, the object's **Delete** button is hidden
-  and admin deletion is blocked — the pending requests must be approved or
-  rejected first.
+- The change is diverted into a `ChangeRequestField(status=pending)`; the
+  in-memory value is reverted before saving. Untracked fields save normally.
+- The field is locked (`get_readonly_fields`) and the change form shows a
+  "Pending approval" block above it.
+- A reviewer sees a banner on the admin index and works through the
+  `ChangeRequestField` changelist — **Approve** / **Reject** per field, or in
+  bulk via **Approve selected** / **Reject selected**.
+- While any change is pending, the object's **Delete** is hidden and admin
+  deletion is blocked until the requests are resolved.
 
 > [!WARNING]
 > **Locking only happens in the admin.** The whole flow — diverting edits,
@@ -186,57 +175,53 @@ APPROVE_GROUP_NAME = "Approvals"        # group name; membership = reviewer
 APPROVE_REQUIRE_DIFFERENT_USER = True   # four-eyes: block self-approval (SelfApprovalError)
 ```
 
-`APPROVE_AUTO_CREATE_GROUP` only controls whether the package manages the
-group's permissions on `migrate`; it never adds or removes users.
+`APPROVE_AUTO_CREATE_GROUP` only manages the group's permissions on `migrate`;
+it never adds or removes users.
 
-Create and delete approval are not global settings — they are enabled **per
-model** via `track_create` / `track_delete` on that model's `ApprovalConfig`
-(admin). `is_enabled` on the config is the per-model master switch: turning it
-off stops field, create, and delete approval for that model at once.
+Create and delete approval are **not** global settings — each is enabled per
+model via `track_create` / `track_delete` on that model's `ApprovalConfig`.
+`is_enabled` is the per-model master switch: off stops field, create, and delete
+approval at once.
+
+## Create approval
 
 When **track create** is on, submitting the admin *add* form does not write the
-object; it creates a single pending create request snapshotting all fields. The
-object is written only when a reviewer approves. This is independent of
-`tracked_fields` — a model can gate creation with an empty tracked-fields list.
+object — it files a single pending create request snapshotting all fields, and
+the object is written only on approval. Independent of `tracked_fields`: a model
+can gate creation with an empty tracked-fields list.
 
 ### Create-approval limitations (v1)
 
-- Diversion happens only in the admin. Calling `.save()` /
-  `Model.objects.create()` from code bypasses create approval (same caveat as
-  field updates).
-- Create snapshots exclude `FileField` / `ImageField` / `ManyToManyField`. A
-  model with a **required** field of those types is not supported by create
-  approval in v1 — the add form is rejected at submit time with a validation
-  error instead of filing an unapprovable request.
-- Pending create requests are deduplicated by **identical** payload across all
-  users (the `(content_type, payload_hash)` partial-unique lock); two genuinely
-  different new objects are independent requests.
+- Admin only — calling `.save()` / `Model.objects.create()` from code bypasses
+  it (same caveat as field updates).
+- Snapshots exclude `FileField` / `ImageField` / `ManyToManyField`. A model with
+  a **required** field of those types is rejected at submit time rather than
+  filing an unapprovable request.
+- Pending creates are deduplicated by identical payload across all users
+  (`(content_type, payload_hash)` partial-unique lock); different objects are
+  independent requests.
 
 ## Delete approval
 
-When **track delete** is on (per model, on `ApprovalConfig`), deleting that
-model through the admin does not remove the object; it creates a single pending
-delete request that snapshots the object's fields into `payload`. Both the
-single-object delete and the bulk **Delete selected** action are diverted — on
-the bulk action Django's standard confirmation page is shown first, and the
-request is filed only after confirmation. The object is removed only when a
-reviewer approves; the snapshot is shown to the reviewer so they can see what
-will be deleted. Delete approval is independent of `tracked_fields` and of
-create approval — each model decides its own combination.
+When **track delete** is on, deleting that model through the admin does not
+remove the object — it files a single pending delete request snapshotting the
+object into `payload`, and the object is removed only on approval. Both the
+single-object delete and the bulk **Delete selected** action are diverted; the
+bulk action still shows Django's confirmation page first. Independent of
+`tracked_fields` and of create approval.
 
-While a delete request is pending, the target's admin change-form is frozen — all
-fields become read-only and the Save / Delete buttons are hidden, with a banner
-noting the object is awaiting deletion approval.
+While the request is pending, the change form is frozen — all fields read-only,
+Save / Delete hidden, with a banner noting the object awaits deletion approval.
 
 ### Delete-approval limitations (v1)
 
-- Diversion happens only in the admin. Calling `.delete()` from code (or a
-  cascade from another object's deletion) bypasses delete approval.
-- The whole object is frozen while pending; individual field edits cannot be
-  submitted alongside a pending delete.
-- Cascade dependencies are not snapshotted. Django's confirmation page lists them
-  as usual, and the real cascade runs when the delete is approved.
-- A second delete of the same object hits the per-object pending lock and is not
+- Admin only — calling `.delete()` from code (or a cascade from another object's
+  deletion) bypasses it.
+- The whole object is frozen; field edits can't be submitted alongside a pending
+  delete.
+- Cascade dependencies aren't snapshotted. Django's confirmation page lists them,
+  and the real cascade runs on approval.
+- A second delete of the same object hits the per-object pending lock and isn't
   filed twice.
 
 ## Signals
@@ -256,10 +241,9 @@ keyword argument holding the affected `ChangeRequestField` instance. Inspect
 `change_request.change_type` to distinguish create / update / delete.
 
 **Delivery is tied to the transaction.** Signals fire via
-`transaction.on_commit`, so a receiver only runs once the surrounding admin
-transaction actually commits — if approval rolls back (e.g. a `ConflictError`),
-nothing is emitted. Receivers therefore run *after* commit, outside the atomic
-block.
+`transaction.on_commit`, so receivers run only after the surrounding admin
+transaction commits, outside the atomic block — if approval rolls back (e.g. a
+`ConflictError`), nothing is emitted.
 
 ```python
 from django.dispatch import receiver
@@ -269,8 +253,9 @@ from django_approve.signals import request_approved, request_created, request_re
 
 @receiver(request_created)
 def notify_reviewers(sender, change_request, **kwargs):
-    # change_request.change_type is one of "create" / "update" / "delete"
-    send_review_email(change_request)
+    # change_request.change_type is one of "create" / "update" / "delete";
+    # the row is committed by now, so hand its pk to a Celery task.
+    send_review_email.delay(change_request.pk)
 
 
 @receiver(request_approved)
