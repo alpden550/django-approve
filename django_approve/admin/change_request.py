@@ -1,4 +1,5 @@
 from collections import Counter
+from typing import Any
 
 from django.contrib import admin, messages
 from django.contrib.auth.models import AbstractBaseUser
@@ -58,11 +59,11 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         css = {"all": ("django_approve/change_request.css",)}  # noqa: RUF012
 
     _META_FIELDS = ("content_type", "object_id", "target", "change_type", "requested_by", "approved_by", "created")
+    _PAYLOAD_CHANGE_TYPES = (ChangeTypeChoices.CREATE, ChangeTypeChoices.DELETE)
+    _EMPTY_PAYLOAD_VALUES = (None, "", [], {})
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[ChangeRequestField]:
         return super().get_queryset(request).prefetch_related("target")
-
-    _PAYLOAD_CHANGE_TYPES = (ChangeTypeChoices.CREATE, ChangeTypeChoices.DELETE)
 
     def get_fieldsets(self, request, obj=None):
         if obj is not None and obj.change_type in self._PAYLOAD_CHANGE_TYPES:
@@ -77,12 +78,17 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         )
 
     @staticmethod
+    def _nonempty_payload_items(payload: dict[str, Any] | None) -> list[tuple[str, Any]]:
+        empty = ChangeRequestFieldAdmin._EMPTY_PAYLOAD_VALUES
+        return [(name, value) for name, value in (payload or {}).items() if value not in empty]
+
+    @staticmethod
     def _payload_context(obj: ChangeRequestField | None) -> dict[str, object]:
         if obj is None or obj.change_type not in ChangeRequestFieldAdmin._PAYLOAD_CHANGE_TYPES or not obj.payload:
             return {}
         model = obj.content_type.name if obj.content_type else "object"
         return {
-            "payload_items": list(obj.payload.items()),
+            "payload_items": ChangeRequestFieldAdmin._nonempty_payload_items(obj.payload),
             "payload_model": model,
             "payload_is_delete": obj.change_type == ChangeTypeChoices.DELETE,
         }
@@ -136,7 +142,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
     def _payload_summary(self, obj: ChangeRequestField, sign: str) -> str:
         model = obj.content_type.name if obj.content_type else "?"
-        items = ", ".join(f"{name}={value}" for name, value in (obj.payload or {}).items())
+        items = ", ".join(f"{name}={value}" for name, value in self._nonempty_payload_items(obj.payload))
         text = f"{sign} {model} ({items})"
         return text if len(text) <= self._SUMMARY_MAX_LEN else f"{text[: self._SUMMARY_MAX_LEN - 3]}…"
 

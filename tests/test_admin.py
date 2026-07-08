@@ -496,6 +496,32 @@ class TestChangeRequestFieldAdminCreate:
         assert ("name", "w") in ctx["payload_items"]
         assert ctx["payload_model"] == ContentType.objects.get_for_model(Widget).name
 
+    def test_payload_context_hides_empty_fields(self, change_admin):
+        maker = mixer.blend("auth.User")
+        cr = _pending_create(
+            Widget,
+            {"name": "w", "quantity": 0, "code": None, "owner": None, "price": None},
+            requested_by=maker,
+        )
+
+        items = dict(change_admin._payload_context(cr)["payload_items"])
+
+        assert items == {"name": "w", "quantity": 0}
+
+    def test_nonempty_payload_items_keeps_falsy_data_drops_empties(self, change_admin):
+        payload = {"a": None, "b": "", "c": [], "d": {}, "zero": 0, "flag": False, "text": "x"}
+
+        assert change_admin._nonempty_payload_items(payload) == [("zero", 0), ("flag", False), ("text", "x")]
+
+    def test_payload_summary_hides_empty_fields(self, change_admin):
+        maker = mixer.blend("auth.User")
+        cr = _pending_create(Widget, {"name": "w", "quantity": 3, "code": None}, requested_by=maker)
+
+        summary = change_admin.summary(cr)
+
+        assert "code" not in summary
+        assert "name=w" in summary
+
     def test_payload_context_empty_for_update(self, change_admin):
         maker = mixer.blend("auth.User")
         update_cr = _request_by(maker)
