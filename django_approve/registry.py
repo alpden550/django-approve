@@ -9,7 +9,7 @@ from django_approve.exceptions import AlreadyRegisteredError
 class ApprovalRegistry:
     """Holds models opted into approval and their candidate-field whitelist.
 
-    The whitelist bounds that field an approver may later mark as tracked; it
+    The whitelist bounds which fields an approver may later mark as tracked; it
     is the developer's opt-in. "__all__" means every eligible field.
     """
 
@@ -51,15 +51,9 @@ def register(
 ) -> type[models.Model] | Callable[[type[models.Model]], type[models.Model]]:
     """Register a model for the approval workflow.
 
-    Works as a direct call register(MyModel, fields=[...]) or as a class
-    decorator @register(fields=[...]).
-
-    Args:
-        model: The model class, or None when used as a decorator factory.
-        fields: Whitelist of field names the approver may track, or "__all__".
-
-    Returns:
-        The model class, or a decorator when the model is None.
+    Usable as a direct call `register(MyModel, fields=[...])` or as a class
+    decorator `@register(fields=[...])`. `fields` is the tracked-field whitelist,
+    or "__all__" for every eligible field.
     """
     if model is None:
 
