@@ -240,7 +240,7 @@ class ApprovalAdminMixin(_Base):
     def _create_delete_request(self, request, obj) -> bool:
         """Create a pending delete request for one object; return False if one already exists.
 
-        Reuses the per-object pending lock ``(content_type, object_id, field_name="")`` so a
+        Reuses the per-object pending lock `(content_type, object_id, field_name="")` so a
         second delete of the same object hits the unique constraint. The insert runs in its own
         savepoint so a conflict on one object does not poison a bulk run or the admin transaction.
         """
@@ -292,12 +292,12 @@ class ApprovalAdminMixin(_Base):
     def _delete_selected_for_approval(self, request, queryset) -> HttpResponse | None:
         """Divert the bulk "delete selected" action to per-object approval requests.
 
-        On the first POST (no ``post`` flag) defers to Django's ``delete_selected`` to render the
+        On the first POST (no `post` flag) defers to Django's `delete_selected` to render the
         standard confirmation page. On the confirmed POST it creates one delete request per object,
         deletes nothing, and emits a single message instead of the built-in "Successfully deleted".
 
         Returns:
-            Django's confirmation ``TemplateResponse`` on the unconfirmed POST, otherwise None so
+            Django's confirmation `TemplateResponse` on the unconfirmed POST, otherwise None so
             the admin redirects back to the changelist.
         """
         if not request.POST.get("post"):

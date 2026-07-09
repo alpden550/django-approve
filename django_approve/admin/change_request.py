@@ -4,7 +4,7 @@ from typing import Any
 from django.contrib import admin, messages
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Model, QuerySet
 from django.http import HttpRequest
 from django.utils import timezone
 
@@ -79,7 +79,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         )
 
     @staticmethod
-    def _target_model(obj: ChangeRequestField) -> type[Any] | None:
+    def _target_model(obj: ChangeRequestField) -> type[Model] | None:
         return obj.content_type.model_class() if obj.content_type else None  # pyrefly: ignore [missing-attribute]
 
     @staticmethod

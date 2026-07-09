@@ -72,7 +72,7 @@ def _guard(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> No
         raise SelfApprovalError(msg)
 
 
-def _apply_m2m_field(change_request: ChangeRequestField, obj: models.Model, field: Any) -> None:
+def _apply_m2m_field(change_request: ChangeRequestField, obj: models.Model, field: models.Field[Any, Any]) -> None:
     current = serialize_m2m_value(getattr(obj, field.name).all())
     if current != change_request.old_value:
         msg = f"Field '{field.name}' changed since the request was made."
