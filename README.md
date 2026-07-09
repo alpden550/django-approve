@@ -90,7 +90,7 @@ when it is concrete and editable, and is **not**:
 - the primary key,
 - non-editable,
 - an `auto_now` / `auto_now_add` timestamp,
-- a `FileField` / `ImageField` (out of scope for v1).
+- a `FileField` / `ImageField` (not supported).
 
 `ManyToManyField`s are eligible too, as long as they use Django's
 auto-created through table — a custom `through=` model isn't supported and
@@ -194,7 +194,7 @@ object — it files a single pending create request snapshotting all fields, and
 the object is written only on approval. Independent of `tracked_fields`: a model
 can gate creation with an empty tracked-fields list.
 
-### Create-approval limitations (v1)
+### Create-approval limitations
 
 - Admin only — calling `.save()` / `Model.objects.create()` from code bypasses
   it (same caveat as field updates).
@@ -221,7 +221,7 @@ bulk action still shows Django's confirmation page first. Independent of
 While the request is pending, the change form is frozen — all fields read-only,
 Save / Delete hidden, with a banner noting the object awaits deletion approval.
 
-### Delete-approval limitations (v1)
+### Delete-approval limitations
 
 - Admin only — calling `.delete()` from code (or a cascade from another object's
   deletion) bypasses it.
@@ -279,7 +279,7 @@ def on_rejected(sender, change_request, **kwargs):
 Connect receivers from your app's `AppConfig.ready()` (or any module imported at
 startup) so they are registered before the admin runs.
 
-## Supported field types (v1)
+## Supported field types
 
 Any concrete, editable field is supported, with three serialization paths:
 
@@ -290,15 +290,19 @@ Any concrete, editable field is supported, with three serialization paths:
 - **`ManyToManyField`** — stored as a sorted list of related pks, restored via
   `related_model._base_manager.filter(pk__in=...)` and applied wholesale with
   `.set()` (a full replace, not an add/remove diff); raises `ConflictError`
-  if any pk no longer resolves.
+  if any pk no longer resolves. The set is checked against `old_value` for
+  conflicts, but that guard is best-effort: the approval-time lock is taken on
+  the target row, not the m2m through-table, so a concurrent relation write that
+  bypasses the admin can be overwritten rather than flagged.
 - **Everything else** — stored via `field.get_prep_value()` encoded with
   `DjangoJSONEncoder` (covers `str` / `int` / `bool`, `Decimal`, `date` /
   `datetime` / `time` / `timedelta`, `UUID`, `JSONField`, …), restored via
   `field.to_python()`.
 
-Out of scope for v1: `FileField` / `ImageField`, `ManyToManyField`s with a
-custom `through=` model, and (as for any tracked field) the primary key,
-non-editable, and `auto_now` / `auto_now_add` fields.
+Not supported: `FileField` / `ImageField`; `ManyToManyField`s with a custom
+(non-auto-created) `through=` model — auto-created through tables are supported,
+see above; and (as for any tracked field) the primary key, non-editable, and
+`auto_now` / `auto_now_add` fields.
 
 ## Screenshots
 
