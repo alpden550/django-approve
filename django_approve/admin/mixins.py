@@ -11,11 +11,18 @@ from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
-from django_approve.fields import get_tracked_fields, tracks_create, tracks_delete
+from django_approve.fields import (
+    get_m2m_fields,
+    get_tracked_fields,
+    tracks_create,
+    tracks_delete,
+)
 from django_approve.models import ChangeRequestField
 from django_approve.registry import registry
 from django_approve.serializers import (
     compute_payload_hash,
+    resolve_display_value,
+    serialize_m2m_value,
     serialize_object,
     serialize_value,
 )
@@ -63,6 +70,22 @@ class ApprovalAdminMixin(_Base):
             return False
         return self._pending_qs(obj).exclude(change_type=ChangeTypeChoices.DELETE).exists()
 
+    def _pending_rows(self, obj: Model | None) -> list[dict[str, object]]:
+        """Pending (non-delete) requests for `obj`, with old/new resolved to display labels."""
+        if obj is None:
+            return []
+        model = obj.__class__
+        return [
+            {
+                "field_name": cr.field_name,
+                "old_value": resolve_display_value(model, cr.field_name, cr.old_value),
+                "new_value": resolve_display_value(model, cr.field_name, cr.new_value),
+                "status": cr.get_status_display(),
+                "requested_by": cr.requested_by,
+            }
+            for cr in self._pending_qs(obj).exclude(change_type=ChangeTypeChoices.DELETE)
+        ]
+
     def _submit_button_context(self, obj: Model | None) -> dict[str, bool]:
         """Submit-row flags that hide the buttons the approval rules forbid for `obj`.
 
@@ -96,7 +119,7 @@ class ApprovalAdminMixin(_Base):
     def save_model(self, request, obj, form, change) -> None:
         if not change:
             if self._tracks_create(obj.__class__):
-                self._divert_create(request, obj)
+                self._divert_create(request, obj, form)
                 return
             super().save_model(request, obj, form, change)
             return
@@ -113,14 +136,20 @@ class ApprovalAdminMixin(_Base):
     def _divert_tracked_fields(self, request, obj, form, changed_tracked: list[str]) -> None:
         original = obj.__class__.objects.get(pk=obj.pk)
         request._diverted_field_names = set(changed_tracked)
+        m2m_fields = set(get_m2m_fields(obj.__class__))
 
         submitted: list[str] = []
         conflicted: list[str] = []
         for name in changed_tracked:
+            is_m2m = name in m2m_fields
             created = self._create_pending(request, obj, form, original, name)
             (submitted if created else conflicted).append(name)
-            # Keep the old value so Django's save doesn't write the new one to the row.
-            setattr(obj, name, getattr(original, name))
+            if is_m2m:
+                # Keep the old set so `save_related`'s `form.save_m2m()` writes back a no-op.
+                form.cleaned_data[name] = list(getattr(original, name).all())
+            else:
+                # Keep the old value so Django's save doesn't write the new one to the row.
+                setattr(obj, name, getattr(original, name))
 
         if submitted:
             self.message_user(request, f"Submitted for approval: {', '.join(submitted)}")
@@ -139,6 +168,12 @@ class ApprovalAdminMixin(_Base):
         unique constraint rejects the duplicate. The insert runs in its own savepoint, so a
         conflict on one field doesn't poison the others or the admin transaction.
         """
+        if name in get_m2m_fields(obj.__class__):
+            old_value = serialize_m2m_value(getattr(original, name).all())
+            new_value = serialize_m2m_value(form.cleaned_data[name])
+        else:
+            old_value = serialize_value(obj.__class__, name, getattr(original, name))
+            new_value = serialize_value(obj.__class__, name, form.cleaned_data[name])
         try:
             with transaction.atomic():
                 change_request = ChangeRequestField.objects.create(
@@ -146,8 +181,8 @@ class ApprovalAdminMixin(_Base):
                     object_id=obj.pk,
                     field_name=name,
                     change_type=ChangeTypeChoices.UPDATE,
-                    old_value=serialize_value(obj.__class__, name, getattr(original, name)),
-                    new_value=serialize_value(obj.__class__, name, form.cleaned_data[name]),
+                    old_value=old_value,
+                    new_value=new_value,
                     status=ApprovalStatusChoices.PENDING,
                     requested_by=request.user,
                 )
@@ -164,9 +199,12 @@ class ApprovalAdminMixin(_Base):
     def _tracks_delete(model: type[Model]) -> bool:
         return registry.is_registered(model) and tracks_delete(model)
 
-    def _divert_create(self, request, obj) -> None:
+    def _divert_create(self, request, obj, form) -> None:
         request._approval_diverted = True
-        payload = serialize_object(obj.__class__, obj)
+        m2m_values = {
+            name: form.cleaned_data[name] for name in get_m2m_fields(obj.__class__) if name in form.cleaned_data
+        }
+        payload = serialize_object(obj.__class__, obj, m2m_values=m2m_values)
         try:
             build_create_instance(obj.__class__, payload)
         except (ValidationError, ObjectDoesNotExist) as exc:
@@ -344,9 +382,7 @@ class ApprovalAdminMixin(_Base):
     def change_view(self, request, object_id, form_url="", extra_context=None):
         extra_context = extra_context or {}
         obj = self.get_object(request, object_id)
-        extra_context["approval_pending"] = list(
-            self._pending_qs(obj).exclude(change_type=ChangeTypeChoices.DELETE),
-        )
+        extra_context["approval_pending"] = self._pending_rows(obj)
         extra_context["approval_pending_delete"] = self._has_pending_delete(obj)
         extra_context.update(self._submit_button_context(obj))
         return super().change_view(request, object_id, form_url, extra_context)

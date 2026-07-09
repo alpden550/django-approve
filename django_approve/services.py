@@ -11,8 +11,10 @@ from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.exceptions import ConflictError, SelfApprovalError
 from django_approve.models import ChangeRequestField
 from django_approve.serializers import (
+    deserialize_m2m,
     deserialize_object,
     deserialize_value,
+    serialize_m2m_value,
     serialize_value,
 )
 
@@ -70,6 +72,22 @@ def _guard(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> No
         raise SelfApprovalError(msg)
 
 
+def _apply_m2m_field(change_request: ChangeRequestField, obj: models.Model, field: Any) -> None:
+    current = serialize_m2m_value(getattr(obj, field.name).all())
+    if current != change_request.old_value:
+        msg = f"Field '{field.name}' changed since the request was made."
+        raise ConflictError(msg)
+
+    try:
+        related = deserialize_m2m(type(obj), {field.name: change_request.new_value})
+    except ObjectDoesNotExist as exc:
+        msg = f"Field '{field.name}' references a target that no longer exists."
+        raise ConflictError(msg) from exc
+
+    getattr(obj, field.name).set(related.get(field.name, []))
+    _log_target_action(change_request, obj, CHANGE, [{"changed": {"fields": [capfirst(field.verbose_name)]}}])
+
+
 @transaction.atomic
 def apply_field(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> None:
     _guard(change_request, reviewer)
@@ -78,6 +96,10 @@ def apply_field(change_request: ChangeRequestField, reviewer: AbstractBaseUser) 
     obj = _lock_target(target_cls, change_request.object_id, change_request.field_name)
 
     field = target_cls._meta.get_field(change_request.field_name)
+    if field.many_to_many:
+        _apply_m2m_field(change_request, obj, field)
+        return
+
     attr = field.attname if field.is_relation else field.name
 
     current = serialize_value(target_cls, field.name, getattr(obj, attr))
@@ -113,9 +135,12 @@ def apply_create(change_request: ChangeRequestField, reviewer: AbstractBaseUser)
     _guard(change_request, reviewer)
 
     model = change_request.content_type.model_class()  # pyrefly: ignore [missing-attribute]
+    payload: dict[str, Any] = change_request.payload  # pyrefly: ignore [bad-assignment]
     try:
-        obj = build_create_instance(model, change_request.payload)  # pyrefly: ignore [bad-argument-type]
+        obj = build_create_instance(model, payload)
         obj.save()
+        for name, related in deserialize_m2m(model, payload).items():
+            getattr(obj, name).set(related)
     except ObjectDoesNotExist as exc:
         msg = "Create request references a target that no longer exists."
         raise ConflictError(msg) from exc

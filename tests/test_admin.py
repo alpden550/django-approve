@@ -4,6 +4,7 @@ import pytest
 from django.contrib import admin
 from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.admin.sites import AdminSite
+from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.db.models.signals import post_delete
@@ -17,7 +18,7 @@ from django_approve.models import ApprovalConfig, ChangeRequestField
 from django_approve.registry import ApprovalRegistry
 from django_approve.serializers import compute_payload_hash, serialize_object
 from django_approve.signals import cleanup_orphan_requests
-from tests.models import Sample, Widget
+from tests.models import Sample, Team, Widget
 
 S = ApprovalStatusChoices
 
@@ -224,6 +225,137 @@ class TestApprovalAdminMixinSaveModel:
 
 
 @pytest.mark.django_db
+class TestApprovalAdminMixinSaveModelM2M:
+    @pytest.fixture
+    def sample_admin(self):
+        return SampleAdmin(Sample, AdminSite())
+
+    @pytest.fixture
+    def tracked_tags(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Sample)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        return mixer.blend(
+            ApprovalConfig,
+            content_type=ContentType.objects.get_for_model(Sample),
+            tracked_fields=["tags"],
+            is_enabled=True,
+        )
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    def test_save_model_creates_pending_request_for_m2m(self, sample_admin, tracked_tags, maker):
+        sample = mixer.blend(Sample)
+        old_group = mixer.blend(Group)
+        new_group = mixer.blend(Group)
+        sample.tags.set([old_group])
+        form = _FakeForm(changed_data=["tags"], cleaned_data={"tags": [new_group]})
+
+        sample_admin.save_model(_request_as(maker), sample, form, change=True)
+
+        change_request = ChangeRequestField.objects.get(
+            content_type=ContentType.objects.get_for_model(Sample), object_id=sample.pk
+        )
+        assert change_request.field_name == "tags"
+        assert change_request.old_value == [old_group.pk]
+        assert change_request.new_value == [new_group.pk]
+        assert change_request.status == S.PENDING
+
+    def test_save_model_reverts_m2m_cleaned_data_to_original_set(self, sample_admin, tracked_tags, maker):
+        sample = mixer.blend(Sample)
+        old_group = mixer.blend(Group)
+        new_group = mixer.blend(Group)
+        sample.tags.set([old_group])
+        form = _FakeForm(changed_data=["tags"], cleaned_data={"tags": [new_group]})
+
+        sample_admin.save_model(_request_as(maker), sample, form, change=True)
+
+        assert form.cleaned_data["tags"] == [old_group]
+
+
+@pytest.mark.django_db
+class TestApprovalAdminMixinPendingRows:
+    @pytest.fixture
+    def sample_admin(self):
+        return SampleAdmin(Sample, AdminSite())
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    def test_pending_rows_resolves_fk_field(self, sample_admin, maker):
+        old_owner = mixer.blend("auth.User", username="old-owner")
+        new_owner = mixer.blend("auth.User", username="new-owner")
+        sample = mixer.blend(Sample, owner=old_owner)
+        mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="owner",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=old_owner.pk,
+            new_value=new_owner.pk,
+            status=S.PENDING,
+            requested_by=maker,
+        )
+
+        rows = sample_admin._pending_rows(sample)
+
+        assert len(rows) == 1
+        assert rows[0]["field_name"] == "owner"
+        assert rows[0]["old_value"] == str(old_owner)
+        assert rows[0]["new_value"] == str(new_owner)
+        assert rows[0]["status"] == "pending"
+
+    def test_pending_rows_resolves_m2m_field(self, sample_admin, maker):
+        group_a = mixer.blend(Group, name="alpha")
+        group_b = mixer.blend(Group, name="beta")
+        sample = mixer.blend(Sample)
+        mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="tags",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=[],
+            new_value=[group_a.pk, group_b.pk],
+            status=S.PENDING,
+            requested_by=maker,
+        )
+
+        rows = sample_admin._pending_rows(sample)
+
+        assert rows[0]["old_value"] == []
+        assert rows[0]["new_value"] == "alpha, beta"
+
+    def test_pending_rows_empty_when_no_pending(self, sample_admin, maker):
+        sample = mixer.blend(Sample)
+
+        assert sample_admin._pending_rows(sample) == []
+
+    def test_pending_rows_excludes_delete_requests(self, sample_admin, maker):
+        sample = mixer.blend(Sample)
+        mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="",
+            change_type=ChangeTypeChoices.DELETE,
+            old_value=None,
+            new_value=None,
+            payload=serialize_object(Sample, sample),
+            payload_hash=None,
+            status=S.PENDING,
+            requested_by=maker,
+            approved_by=None,
+        )
+
+        assert sample_admin._pending_rows(sample) == []
+
+
+@pytest.mark.django_db
 class TestChangeRequestFieldAdminQueryEfficiency:
     @pytest.fixture
     def change_admin(self):
@@ -417,6 +549,59 @@ class TestApprovalAdminMixinCreate:
         assert response.url == request.path
 
 
+class TeamAdmin(ApprovalAdminMixin, admin.ModelAdmin):
+    pass
+
+
+@pytest.mark.django_db
+class TestApprovalAdminMixinCreateM2M:
+    @pytest.fixture
+    def team_admin(self):
+        return TeamAdmin(Team, AdminSite())
+
+    @pytest.fixture
+    def tracked_team(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Team)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
+        return mixer.blend(
+            ApprovalConfig,
+            content_type=ContentType.objects.get_for_model(Team),
+            tracked_fields=["name"],
+            is_enabled=True,
+            track_create=True,
+        )
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    def test_add_diverted_create_captures_m2m_from_form(self, team_admin, tracked_team, maker):
+        group_a = mixer.blend(Group)
+        group_b = mixer.blend(Group)
+        obj = Team(name="t")
+        form = _FakeForm(changed_data=[], cleaned_data={"tags": [group_a, group_b]})
+        request = _request_as(maker)
+
+        team_admin.save_model(request, obj, form, change=False)
+
+        assert obj.pk is None
+        assert not Team.objects.exists()
+        cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.CREATE)
+        assert cr.payload["tags"] == sorted([group_a.pk, group_b.pk])
+
+    def test_add_diverted_create_defaults_m2m_to_empty_when_absent_from_form(self, team_admin, tracked_team, maker):
+        obj = Team(name="t")
+        form = _FakeForm(changed_data=[], cleaned_data={})
+        request = _request_as(maker)
+
+        team_admin.save_model(request, obj, form, change=False)
+
+        cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.CREATE)
+        assert cr.payload["tags"] == []
+
+
 def _pending_create(model, payload, requested_by):
     return mixer.blend(
         ChangeRequestField,
@@ -555,6 +740,70 @@ class TestChangeRequestFieldAdminCreate:
         cr = _pending_create(Widget, {"name": "w"}, requested_by=mixer.blend("auth.User"))
 
         assert change_admin._update_context(cr) == {}
+
+    def test_payload_context_resolves_fk_and_m2m_to_labels(self, change_admin):
+        owner = mixer.blend("auth.User", username="alice")
+        group_a = mixer.blend(Group, name="alpha")
+        group_b = mixer.blend(Group, name="beta")
+        cr = _pending_create(
+            Sample,
+            {"name": "s", "owner": owner.pk, "tags": [group_a.pk, group_b.pk]},
+            requested_by=mixer.blend("auth.User"),
+        )
+
+        items = dict(change_admin._payload_context(cr)["payload_items"])
+
+        assert items["owner"] == str(owner)
+        assert items["tags"] == "alpha, beta"
+
+    def test_summary_resolves_fk_in_payload(self, change_admin):
+        owner = mixer.blend("auth.User", username="alice")
+        cr = _pending_create(Sample, {"name": "s", "owner": owner.pk}, requested_by=mixer.blend("auth.User"))
+
+        assert "alice" in change_admin.summary(cr)
+        assert str(owner.pk) not in change_admin.summary(cr)
+
+    def test_update_context_resolves_fk_field(self, change_admin):
+        old_owner = mixer.blend("auth.User", username="old-owner")
+        new_owner = mixer.blend("auth.User", username="new-owner")
+        sample = mixer.blend(Sample, owner=old_owner)
+        update_cr = mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="owner",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=old_owner.pk,
+            new_value=new_owner.pk,
+            status=S.PENDING,
+            requested_by=mixer.blend("auth.User"),
+        )
+
+        ctx = change_admin._update_context(update_cr)
+
+        assert ctx["update_old"] == str(old_owner)
+        assert ctx["update_new"] == str(new_owner)
+
+    def test_update_context_resolves_m2m_field(self, change_admin):
+        group_a = mixer.blend(Group, name="alpha")
+        group_b = mixer.blend(Group, name="beta")
+        sample = mixer.blend(Sample)
+        update_cr = mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="tags",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=[],
+            new_value=[group_a.pk, group_b.pk],
+            status=S.PENDING,
+            requested_by=mixer.blend("auth.User"),
+        )
+
+        ctx = change_admin._update_context(update_cr)
+
+        assert ctx["update_old"] == []
+        assert ctx["update_new"] == "alpha, beta"
 
 
 @pytest.mark.django_db

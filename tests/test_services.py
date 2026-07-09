@@ -1,6 +1,6 @@
 import pytest
 from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Group, User
 from django.contrib.contenttypes.models import ContentType
 from django.test import override_settings
 from mixer.backend.django import mixer
@@ -10,7 +10,7 @@ from django_approve.exceptions import ConflictError, SelfApprovalError
 from django_approve.models import ChangeRequestField
 from django_approve.serializers import compute_payload_hash, serialize_object
 from django_approve.services import apply_create, apply_delete, apply_field
-from tests.models import Sample, Widget
+from tests.models import Sample, Team, Widget
 
 OLD_AMOUNT = 10
 NEW_AMOUNT = 20
@@ -161,6 +161,98 @@ class TestApplyField:
         ).exists()
 
 
+def _make_m2m_request(sample, requested_by, *, old_value, new_value):
+    return mixer.blend(
+        ChangeRequestField,
+        content_type=ContentType.objects.get_for_model(Sample),
+        object_id=sample.pk,
+        field_name="tags",
+        change_type=ChangeTypeChoices.UPDATE,
+        old_value=old_value,
+        new_value=new_value,
+        status=ApprovalStatusChoices.PENDING,
+        requested_by=requested_by,
+        approved_by=None,
+    )
+
+
+@pytest.mark.django_db
+class TestApplyFieldM2M:
+    @pytest.fixture
+    def sample(self):
+        sample = mixer.blend(Sample)
+        sample.tags.set([])
+        return sample
+
+    def test_apply_field_sets_m2m(self, sample):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        group_a = mixer.blend(Group)
+        group_b = mixer.blend(Group)
+        change_request = _make_m2m_request(
+            sample,
+            requested_by=maker,
+            old_value=[],
+            new_value=sorted([group_a.pk, group_b.pk]),
+        )
+
+        apply_field(change_request=change_request, reviewer=checker)
+
+        assert set(sample.tags.all()) == {group_a, group_b}
+
+    def test_apply_field_m2m_replaces_existing_set(self, sample):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        old_group = mixer.blend(Group)
+        new_group = mixer.blend(Group)
+        sample.tags.set([old_group])
+        change_request = _make_m2m_request(
+            sample,
+            requested_by=maker,
+            old_value=[old_group.pk],
+            new_value=[new_group.pk],
+        )
+
+        apply_field(change_request=change_request, reviewer=checker)
+
+        assert set(sample.tags.all()) == {new_group}
+
+    def test_apply_field_m2m_raises_conflict_when_current_set_changed(self, sample):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        group = mixer.blend(Group)
+        change_request = _make_m2m_request(sample, requested_by=maker, old_value=[], new_value=[group.pk])
+        other_group = mixer.blend(Group)
+        sample.tags.set([other_group])
+
+        with pytest.raises(ConflictError):
+            apply_field(change_request=change_request, reviewer=checker)
+
+    def test_apply_field_m2m_raises_conflict_when_new_ref_missing(self, sample):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        group = mixer.blend(Group)
+        missing_pk = group.pk + 1000
+        change_request = _make_m2m_request(sample, requested_by=maker, old_value=[], new_value=[missing_pk])
+
+        with pytest.raises(ConflictError):
+            apply_field(change_request=change_request, reviewer=checker)
+
+    def test_apply_field_m2m_logs_change(self, sample):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        group = mixer.blend(Group)
+        change_request = _make_m2m_request(sample, requested_by=maker, old_value=[], new_value=[group.pk])
+
+        apply_field(change_request=change_request, reviewer=checker)
+
+        entry = LogEntry.objects.get(
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+        )
+        assert entry.action_flag == CHANGE
+
+
 def _create_request(model, payload, requested_by):
     return mixer.blend(
         ChangeRequestField,
@@ -280,6 +372,32 @@ class TestApplyCreate:
             content_type=ContentType.objects.get_for_model(Widget),
             object_id=widget.pk,
         ).exists()
+
+    def test_apply_create_sets_m2m_after_save(self):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        group_a = mixer.blend(Group)
+        group_b = mixer.blend(Group)
+        payload = serialize_object(Team, Team(name="t"), m2m_values={"tags": [group_a, group_b]})
+        cr = _create_request(Team, payload, requested_by=maker)
+
+        apply_create(change_request=cr, reviewer=checker)
+
+        team = Team.objects.get()
+        assert set(team.tags.all()) == {group_a, group_b}
+
+    def test_apply_create_conflicts_when_m2m_ref_missing(self):
+        maker = mixer.blend(User)
+        checker = mixer.blend(User)
+        group = mixer.blend(Group)
+        payload = serialize_object(Team, Team(name="t"), m2m_values={"tags": [group]})
+        group.delete()
+        cr = _create_request(Team, payload, requested_by=maker)
+
+        with pytest.raises(ConflictError):
+            apply_create(change_request=cr, reviewer=checker)
+
+        assert not Team.objects.exists()
 
 
 def _delete_request(model, instance, requested_by):
