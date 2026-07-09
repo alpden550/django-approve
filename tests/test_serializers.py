@@ -251,3 +251,13 @@ class TestResolveDisplayValue:
         result = resolve_display_value(Sample, "tags", [group.pk, missing_pk])
 
         assert result == f"alpha, id={missing_pk} (deleted)"
+
+    def test_m2m_field_with_scalar_raw_returns_raw_unchanged(self):
+        from django_approve.serializers import resolve_display_value
+
+        assert resolve_display_value(Sample, "tags", 5) == 5
+
+    def test_fk_field_with_list_raw_returns_raw_unchanged(self):
+        from django_approve.serializers import resolve_display_value
+
+        assert resolve_display_value(Sample, "owner", [1, 2]) == [1, 2]

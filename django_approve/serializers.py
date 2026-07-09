@@ -88,14 +88,14 @@ def compute_payload_hash(payload: dict[str, Any]) -> str:
 
 
 def _resolve_fk_display(related_model: type[Model], raw: Any) -> Any:
-    if raw is None:
-        return None
+    if raw is None or isinstance(raw, (list, dict)):
+        return raw
     obj = related_model._base_manager.filter(pk=raw).first()
     return str(obj) if obj is not None else f"id={raw} (deleted)"
 
 
 def _resolve_m2m_display(related_model: type[Model], raw: Any) -> Any:
-    if not raw:
+    if not raw or not isinstance(raw, list):
         return raw
     labels = {obj.pk: str(obj) for obj in related_model._base_manager.filter(pk__in=raw)}
     return ", ".join(labels.get(pk, f"id={pk} (deleted)") for pk in raw)
@@ -107,7 +107,7 @@ def resolve_display_value(model: type[Model] | None, field_name: str, raw: Any) 
     Falls back to the raw stored value whenever resolution isn't possible: no model
     (e.g. the request's content type was deleted), an unknown/renamed field, or a
     non-relation field. A related object deleted since the request was made is shown
-    as ``id=<pk> (deleted)`` instead of being silently dropped.
+    as `id=<pk> (deleted)` instead of being silently dropped.
     """
     if model is None:
         return raw
