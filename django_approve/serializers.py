@@ -1,11 +1,13 @@
 import hashlib
 import json
+from collections.abc import Iterable
 from typing import Any
 
+from django.core.exceptions import FieldDoesNotExist
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Field, Model
 
-from django_approve.fields import get_candidate_fields
+from django_approve.fields import get_m2m_fields, get_scalar_fields
 
 
 def serialize_value(model: type[Model], field_name: str, value: Any) -> Any:
@@ -33,14 +35,87 @@ def deserialize_value(model: type[Model], field_name: str, raw: Any) -> Any:
     return field.to_python(raw)
 
 
-def serialize_object(model: type[Model], instance: Model) -> dict[str, Any]:
-    return {name: serialize_value(model, name, getattr(instance, name)) for name in get_candidate_fields(model)}
+def serialize_m2m_value(values: Iterable[Model | int]) -> list[int]:
+    return sorted(value.pk if isinstance(value, Model) else int(value) for value in values)
+
+
+def deserialize_m2m(model: type[Model], payload: dict[str, Any]) -> dict[str, list[Model]]:
+    result: dict[str, list[Model]] = {}
+    for name in get_m2m_fields(model):
+        if name not in payload:
+            continue
+        pks = payload[name] or []
+        related_model = model._meta.get_field(name).related_model
+        objs = list(related_model._base_manager.filter(pk__in=pks))  # pyrefly: ignore [missing-attribute]
+        if len(objs) != len(set(pks)):
+            msg = f"Some related objects for '{name}' no longer exist."
+            raise related_model.DoesNotExist(msg)  # pyrefly: ignore [missing-attribute]
+        result[name] = objs
+    return result
+
+
+def serialize_object(
+    model: type[Model],
+    instance: Model,
+    *,
+    m2m_values: dict[str, Iterable[Model | int]] | None = None,
+) -> dict[str, Any]:
+    m2m_values = m2m_values or {}
+    payload: dict[str, Any] = {
+        name: serialize_value(model, name, getattr(instance, name)) for name in get_scalar_fields(model)
+    }
+    for name in get_m2m_fields(model):
+        if name in m2m_values:
+            source = m2m_values[name]
+        elif instance.pk is not None:
+            source = getattr(instance, name).all()
+        else:
+            source = []
+        payload[name] = serialize_m2m_value(source)
+    return payload
 
 
 def deserialize_object(model: type[Model], payload: dict[str, Any]) -> dict[str, Any]:
-    return {name: deserialize_value(model, name, raw) for name, raw in payload.items()}
+    m2m_fields = set(get_m2m_fields(model))
+    return {name: deserialize_value(model, name, raw) for name, raw in payload.items() if name not in m2m_fields}
 
 
 def compute_payload_hash(payload: dict[str, Any]) -> str:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _resolve_fk_display(related_model: type[Model], raw: Any) -> Any:
+    if raw is None or isinstance(raw, (list, dict)):
+        return raw
+    obj = related_model._base_manager.filter(pk=raw).first()
+    return str(obj) if obj is not None else f"id={raw} (deleted)"
+
+
+def _resolve_m2m_display(related_model: type[Model], raw: Any) -> Any:
+    if not raw or not isinstance(raw, list):
+        return raw
+    labels = {obj.pk: str(obj) for obj in related_model._base_manager.filter(pk__in=raw)}
+    return ", ".join(labels.get(pk, f"id={pk} (deleted)") for pk in raw)
+
+
+def resolve_display_value(model: type[Model] | None, field_name: str, raw: Any) -> Any:
+    """Resolve a stored FK/M2M value (pk, or list of pks) to a human-readable label.
+
+    Falls back to the raw stored value whenever resolution isn't possible: no model
+    (e.g. the request's content type was deleted), an unknown/renamed field, or a
+    non-relation field. A related object deleted since the request was made is shown
+    as `id=<pk> (deleted)` instead of being silently dropped.
+    """
+    if model is None:
+        return raw
+    try:
+        field: Field = model._meta.get_field(field_name)  # pyrefly: ignore [bad-assignment]
+    except FieldDoesNotExist:
+        return raw
+    if not field.is_relation or field.related_model is None:
+        return raw
+
+    if field.many_to_many:
+        return _resolve_m2m_display(field.related_model, raw)
+    return _resolve_fk_display(field.related_model, raw)

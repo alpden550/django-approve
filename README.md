@@ -90,7 +90,11 @@ when it is concrete and editable, and is **not**:
 - the primary key,
 - non-editable,
 - an `auto_now` / `auto_now_add` timestamp,
-- a `FileField` / `ImageField` (files and M2M are out of scope for v1).
+- a `FileField` / `ImageField` (not supported).
+
+`ManyToManyField`s are eligible too, as long as they use Django's
+auto-created through table — a custom `through=` model isn't supported and
+is excluded, same as files.
 
 To narrow the set further, pass `fields` — it is intersected with the eligible
 candidates:
@@ -190,13 +194,17 @@ object — it files a single pending create request snapshotting all fields, and
 the object is written only on approval. Independent of `tracked_fields`: a model
 can gate creation with an empty tracked-fields list.
 
-### Create-approval limitations (v1)
+### Create-approval limitations
 
 - Admin only — calling `.save()` / `Model.objects.create()` from code bypasses
   it (same caveat as field updates).
-- Snapshots exclude `FileField` / `ImageField` / `ManyToManyField`. A model with
-  a **required** field of those types is rejected at submit time rather than
-  filing an unapprovable request.
+- Snapshots exclude `FileField` / `ImageField`. A model with a **required**
+  field of those types is rejected at submit time rather than filing an
+  unapprovable request.
+- `ManyToManyField`s are captured from the add form (the object has no pk yet
+  to read them from) and applied with `.set()` after the object is saved on
+  approval; a related object deleted before approval fails with
+  `ConflictError`, same as a missing `ForeignKey` target.
 - Pending creates are deduplicated by identical payload across all users
   (`(content_type, payload_hash)` partial-unique lock); different objects are
   independent requests.
@@ -213,7 +221,7 @@ bulk action still shows Django's confirmation page first. Independent of
 While the request is pending, the change form is frozen — all fields read-only,
 Save / Delete hidden, with a banner noting the object awaits deletion approval.
 
-### Delete-approval limitations (v1)
+### Delete-approval limitations
 
 - Admin only — calling `.delete()` from code (or a cascade from another object's
   deletion) bypasses it.
@@ -271,22 +279,30 @@ def on_rejected(sender, change_request, **kwargs):
 Connect receivers from your app's `AppConfig.ready()` (or any module imported at
 startup) so they are registered before the admin runs.
 
-## Supported field types (v1)
+## Supported field types
 
-Any concrete, editable field is supported, with two serialization paths:
+Any concrete, editable field is supported, with three serialization paths:
 
 - **Relations** (`ForeignKey`, `OneToOneField`) — stored as the related
   object's `.pk`, restored via `related_model._base_manager.get(pk=...)`; raises
   `ConflictError` instead of `DoesNotExist` if the target was deleted before
   approval.
+- **`ManyToManyField`** — stored as a sorted list of related pks, restored via
+  `related_model._base_manager.filter(pk__in=...)` and applied wholesale with
+  `.set()` (a full replace, not an add/remove diff); raises `ConflictError`
+  if any pk no longer resolves. The set is checked against `old_value` for
+  conflicts, but that guard is best-effort: the approval-time lock is taken on
+  the target row, not the m2m through-table, so a concurrent relation write that
+  bypasses the admin can be overwritten rather than flagged.
 - **Everything else** — stored via `field.get_prep_value()` encoded with
   `DjangoJSONEncoder` (covers `str` / `int` / `bool`, `Decimal`, `date` /
   `datetime` / `time` / `timedelta`, `UUID`, `JSONField`, …), restored via
   `field.to_python()`.
 
-Out of scope for v1: `FileField` / `ImageField`, `ManyToManyField`, and (as for
-any tracked field) the primary key, non-editable, and `auto_now` /
-`auto_now_add` fields.
+Not supported: `FileField` / `ImageField`; `ManyToManyField`s with a custom
+(non-auto-created) `through=` model — auto-created through tables are supported,
+see above; and (as for any tracked field) the primary key, non-editable, and
+`auto_now` / `auto_now_add` fields.
 
 ## Screenshots
 
@@ -324,6 +340,14 @@ any tracked field) the primary key, non-editable, and `auto_now` /
 <summary>Update approval: reviewing a pending field change</summary>
 
 ![Pending field-update request shown as a current → requested diff card](docs/screenshots/change_request.png)
+
+</details>
+
+<details>
+<summary>Update approval: FK/M2M fields shown as resolved labels, not raw pks</summary>
+
+![Target change form banner showing demo_fk and demo_m2m diffs resolved to related-object labels](docs/screenshots/pending_fk_m2m.png)
+![Reviewer diff card for a ManyToMany field resolved to related-object labels](docs/screenshots/approve_m2m.png)
 
 </details>
 

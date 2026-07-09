@@ -4,7 +4,7 @@ from typing import Any
 from django.contrib import admin, messages
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Model, QuerySet
 from django.http import HttpRequest
 from django.utils import timezone
 
@@ -13,6 +13,7 @@ from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.exceptions import ConflictError, SelfApprovalError
 from django_approve.models.change_request import ChangeRequestField
+from django_approve.serializers import resolve_display_value
 from django_approve.services import apply_change
 from django_approve.signals import (
     emit_on_commit,
@@ -78,6 +79,10 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         )
 
     @staticmethod
+    def _target_model(obj: ChangeRequestField) -> type[Model] | None:
+        return obj.content_type.model_class() if obj.content_type else None  # pyrefly: ignore [missing-attribute]
+
+    @staticmethod
     def _nonempty_payload_items(payload: dict[str, Any] | None) -> list[tuple[str, Any]]:
         empty = ChangeRequestFieldAdmin._EMPTY_PAYLOAD_VALUES
         return [(name, value) for name, value in (payload or {}).items() if value not in empty]
@@ -86,9 +91,14 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
     def _payload_context(obj: ChangeRequestField | None) -> dict[str, object]:
         if obj is None or obj.change_type not in ChangeRequestFieldAdmin._PAYLOAD_CHANGE_TYPES or not obj.payload:
             return {}
+        model_cls = ChangeRequestFieldAdmin._target_model(obj)
         model = obj.content_type.name if obj.content_type else "object"
+        items = [
+            (name, resolve_display_value(model_cls, name, value))
+            for name, value in ChangeRequestFieldAdmin._nonempty_payload_items(obj.payload)
+        ]
         return {
-            "payload_items": ChangeRequestFieldAdmin._nonempty_payload_items(obj.payload),
+            "payload_items": items,
             "payload_model": model,
             "payload_is_delete": obj.change_type == ChangeTypeChoices.DELETE,
         }
@@ -97,10 +107,11 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
     def _update_context(obj: ChangeRequestField | None) -> dict[str, object]:
         if obj is None or obj.change_type != ChangeTypeChoices.UPDATE:
             return {}
+        model_cls = ChangeRequestFieldAdmin._target_model(obj)
         return {
             "update_field": obj.field_name,
-            "update_old": obj.old_value,
-            "update_new": obj.new_value,
+            "update_old": resolve_display_value(model_cls, obj.field_name, obj.old_value),
+            "update_new": resolve_display_value(model_cls, obj.field_name, obj.new_value),
         }
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
@@ -141,8 +152,12 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
     _SUMMARY_MAX_LEN = 80
 
     def _payload_summary(self, obj: ChangeRequestField, sign: str) -> str:
+        model_cls = self._target_model(obj)
         model = obj.content_type.name if obj.content_type else "?"
-        items = ", ".join(f"{name}={value}" for name, value in self._nonempty_payload_items(obj.payload))
+        items = ", ".join(
+            f"{name}={resolve_display_value(model_cls, name, value)}"
+            for name, value in self._nonempty_payload_items(obj.payload)
+        )
         text = f"{sign} {model} ({items})"
         return text if len(text) <= self._SUMMARY_MAX_LEN else f"{text[: self._SUMMARY_MAX_LEN - 3]}…"
 
@@ -152,7 +167,10 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
             return self._payload_summary(obj, "+")
         if obj.change_type == ChangeTypeChoices.DELETE:
             return self._payload_summary(obj, "−")  # noqa: RUF001
-        return f"{obj.field_name}: {obj.old_value} → {obj.new_value}"
+        model_cls = self._target_model(obj)
+        old = resolve_display_value(model_cls, obj.field_name, obj.old_value)
+        new = resolve_display_value(model_cls, obj.field_name, obj.new_value)
+        return f"{obj.field_name}: {old} → {new}"
 
     def get_form(self, request, obj=None, change=False, **kwargs):  # noqa: FBT002
         form_class = super().get_form(request, obj, change=change, **kwargs)

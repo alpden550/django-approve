@@ -12,9 +12,9 @@ from django_approve.fields import (
 )
 from django_approve.models import ApprovalConfig
 from django_approve.registry import ApprovalRegistry
-from tests.models import Sample
+from tests.models import Crew, Sample
 
-EXPECTED_CANDIDATES = ["name", "amount", "owner", "event_date", "price"]
+EXPECTED_CANDIDATES = ["name", "amount", "owner", "event_date", "price", "tags"]
 FIELD_NAME_POOL = [*EXPECTED_CANDIDATES, "invalid", "missing", "unknown"]
 
 
@@ -22,9 +22,21 @@ def test_candidate_fields_are_concrete_editable_supported():
     assert get_candidate_fields(Sample) == EXPECTED_CANDIDATES
 
 
-@pytest.mark.parametrize("excluded", ["id", "created", "updated", "readonly", "attachment", "tags"])
+@pytest.mark.parametrize("excluded", ["id", "created", "updated", "readonly", "attachment"])
 def test_candidate_fields_exclude(excluded):
     assert excluded not in get_candidate_fields(Sample)
+
+
+def test_candidate_fields_include_auto_created_m2m():
+    assert "tags" in get_candidate_fields(Sample)
+
+
+def test_candidate_fields_exclude_m2m_with_custom_through():
+    assert "members" not in get_candidate_fields(Crew)
+
+
+def test_candidate_fields_exclude_non_editable_m2m():
+    assert "frozen_tags" not in get_candidate_fields(Crew)
 
 
 @pytest.fixture

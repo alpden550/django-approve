@@ -20,3 +20,19 @@ class Widget(models.Model):
     code = models.CharField(max_length=20, unique=True, null=True, blank=True)
     owner = models.ForeignKey("auth.User", on_delete=models.CASCADE, null=True, blank=True)
     price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+
+
+class Membership(models.Model):
+    crew = models.ForeignKey("tests.Crew", on_delete=models.CASCADE)
+    member = models.ForeignKey("auth.User", on_delete=models.CASCADE)
+
+
+class Crew(models.Model):
+    name = models.CharField(max_length=50)
+    members = models.ManyToManyField("auth.User", through=Membership)
+    frozen_tags = models.ManyToManyField("auth.Group", editable=False, related_name="+")
+
+
+class Team(models.Model):
+    name = models.CharField(max_length=50)
+    tags = models.ManyToManyField("auth.Group", blank=True)

@@ -22,8 +22,22 @@ def _is_eligible(field: Field[Any, Any]) -> bool:
     return not (getattr(field, "auto_now", False) or getattr(field, "auto_now_add", False))
 
 
-def get_candidate_fields(model: type[models.Model]) -> list[str]:
+def _is_m2m_eligible(field: models.ManyToManyField[Any, Any]) -> bool:
+    if not field.editable:
+        return False
+    return bool(field.remote_field.through._meta.auto_created)  # pyrefly: ignore [missing-attribute]
+
+
+def get_scalar_fields(model: type[models.Model]) -> list[str]:
     return [field.name for field in model._meta.concrete_fields if _is_eligible(field=field)]
+
+
+def get_m2m_fields(model: type[models.Model]) -> list[str]:
+    return [field.name for field in model._meta.many_to_many if _is_m2m_eligible(field=field)]
+
+
+def get_candidate_fields(model: type[models.Model]) -> list[str]:
+    return get_scalar_fields(model) + get_m2m_fields(model)
 
 
 def get_approvable_fields(model: type[models.Model]) -> list[str]:
