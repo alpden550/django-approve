@@ -8,6 +8,7 @@ from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.db.models.signals import post_delete
+from django.forms import modelform_factory
 from django.test import RequestFactory, override_settings
 from mixer.backend.django import mixer
 
@@ -272,6 +273,29 @@ class TestApprovalAdminMixinSaveModelM2M:
 
         sample_admin.save_model(_request_as(maker), sample, form, change=True)
 
+        assert form.cleaned_data["tags"] == [old_group]
+
+    def test_save_model_m2m_conflict_does_not_duplicate_but_still_reverts(self, sample_admin, tracked_tags, maker):
+        sample = mixer.blend(Sample)
+        old_group = mixer.blend(Group)
+        new_group = mixer.blend(Group)
+        sample.tags.set([old_group])
+        mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="tags",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=[old_group.pk],
+            new_value=[new_group.pk],
+            status=S.PENDING,
+            requested_by=maker,
+        )
+        form = _FakeForm(changed_data=["tags"], cleaned_data={"tags": [new_group]})
+
+        sample_admin.save_model(_request_as(maker), sample, form, change=True)
+
+        assert ChangeRequestField.objects.filter(field_name="tags").count() == 1
         assert form.cleaned_data["tags"] == [old_group]
 
 
@@ -600,6 +624,87 @@ class TestApprovalAdminMixinCreateM2M:
 
         cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.CREATE)
         assert cr.payload["tags"] == []
+
+
+@pytest.mark.django_db
+class TestApprovalAdminMixinUpdateM2MWriteBack:
+    @pytest.fixture
+    def team_admin(self):
+        return TeamAdmin(Team, AdminSite())
+
+    @pytest.fixture
+    def tracked_team_tags(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Team)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
+        return mixer.blend(
+            ApprovalConfig,
+            content_type=ContentType.objects.get_for_model(Team),
+            tracked_fields=["tags"],
+            is_enabled=True,
+        )
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    def test_diverted_m2m_update_leaves_db_set_unchanged(self, team_admin, tracked_team_tags, maker):
+        old_group = mixer.blend(Group)
+        new_group = mixer.blend(Group)
+        team = Team.objects.create(name="t")
+        team.tags.set([old_group])
+        request = _request_as(maker)
+        form_class = modelform_factory(Team, fields=["name", "tags"])
+        form = form_class(data={"name": "t", "tags": [new_group.pk]}, instance=team)
+        assert form.is_valid()
+        form.save(commit=False)
+
+        team_admin.save_model(request, team, form, change=True)
+        team_admin.save_related(request, form, [], change=True)
+
+        assert set(team.tags.all()) == {old_group}
+        cr = ChangeRequestField.objects.get(field_name="tags", change_type=ChangeTypeChoices.UPDATE)
+        assert cr.old_value == [old_group.pk]
+        assert cr.new_value == [new_group.pk]
+        assert cr.status == S.PENDING
+
+
+@pytest.mark.django_db
+class TestApprovalAdminMixinDeleteM2M:
+    @pytest.fixture
+    def team_admin(self):
+        return TeamAdmin(Team, AdminSite())
+
+    @pytest.fixture
+    def tracked_team_delete(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Team)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
+        return mixer.blend(
+            ApprovalConfig,
+            content_type=ContentType.objects.get_for_model(Team),
+            tracked_fields=[],
+            is_enabled=True,
+            track_delete=True,
+        )
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    def test_delete_request_payload_snapshots_m2m(self, team_admin, tracked_team_delete, maker):
+        group_a = mixer.blend(Group)
+        group_b = mixer.blend(Group)
+        team = Team.objects.create(name="t")
+        team.tags.set([group_a, group_b])
+
+        team_admin.delete_model(_request_as(maker), team)
+
+        cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.DELETE)
+        assert cr.payload["tags"] == sorted([group_a.pk, group_b.pk])
+        assert Team.objects.filter(pk=team.pk).exists()
 
 
 def _pending_create(model, payload, requested_by):
