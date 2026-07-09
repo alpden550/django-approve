@@ -37,7 +37,7 @@
                 &nbsp;→&nbsp;
                 <strong>{{ cr.new_value|default:"—" }}</strong>
               </td>
-              <td style="padding:6px 8px;">{{ cr.get_status_display }}</td>
+              <td style="padding:6px 8px;">{{ cr.status }}</td>
               <td style="padding:6px 8px;">{{ cr.requested_by|default:"—" }}</td>
             </tr>
           {% endfor %}
