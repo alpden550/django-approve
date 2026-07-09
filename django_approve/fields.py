@@ -28,13 +28,16 @@ def _is_m2m_eligible(field: models.ManyToManyField[Any, Any]) -> bool:
     return bool(field.remote_field.through._meta.auto_created)  # pyrefly: ignore [missing-attribute]
 
 
+def get_scalar_fields(model: type[models.Model]) -> list[str]:
+    return [field.name for field in model._meta.concrete_fields if _is_eligible(field=field)]
+
+
 def get_m2m_fields(model: type[models.Model]) -> list[str]:
     return [field.name for field in model._meta.many_to_many if _is_m2m_eligible(field=field)]
 
 
 def get_candidate_fields(model: type[models.Model]) -> list[str]:
-    scalars = [field.name for field in model._meta.concrete_fields if _is_eligible(field=field)]
-    return scalars + get_m2m_fields(model)
+    return get_scalar_fields(model) + get_m2m_fields(model)
 
 
 def get_approvable_fields(model: type[models.Model]) -> list[str]:

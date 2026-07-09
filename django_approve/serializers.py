@@ -7,7 +7,7 @@ from django.core.exceptions import FieldDoesNotExist
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Field, Model
 
-from django_approve.fields import get_candidate_fields, get_m2m_fields
+from django_approve.fields import get_m2m_fields, get_scalar_fields
 
 
 def serialize_value(model: type[Model], field_name: str, value: Any) -> Any:
@@ -61,19 +61,17 @@ def serialize_object(
     m2m_values: dict[str, Iterable[Model | int]] | None = None,
 ) -> dict[str, Any]:
     m2m_values = m2m_values or {}
-    m2m_fields = set(get_m2m_fields(model))
-    payload: dict[str, Any] = {}
-    for name in get_candidate_fields(model):
-        if name in m2m_fields:
-            if name in m2m_values:
-                source = m2m_values[name]
-            elif instance.pk is not None:
-                source = getattr(instance, name).all()
-            else:
-                source = []
-            payload[name] = serialize_m2m_value(source)
+    payload: dict[str, Any] = {
+        name: serialize_value(model, name, getattr(instance, name)) for name in get_scalar_fields(model)
+    }
+    for name in get_m2m_fields(model):
+        if name in m2m_values:
+            source = m2m_values[name]
+        elif instance.pk is not None:
+            source = getattr(instance, name).all()
         else:
-            payload[name] = serialize_value(model, name, getattr(instance, name))
+            source = []
+        payload[name] = serialize_m2m_value(source)
     return payload
 
 
