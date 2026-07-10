@@ -6,8 +6,10 @@ from typing import Any
 from django.core.exceptions import FieldDoesNotExist
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Field, Model
+from django.db.models.fields.files import FileField
 
 from django_approve.fields import get_m2m_fields, get_scalar_fields
+from django_approve.files import stage_file_value
 
 
 def serialize_value(model: type[Model], field_name: str, value: Any) -> Any:
@@ -54,6 +56,14 @@ def deserialize_m2m(model: type[Model], payload: dict[str, Any]) -> dict[str, li
     return result
 
 
+def _serialize_scalar(model: type[Model], instance: Model, name: str) -> Any:
+    field = model._meta.get_field(name)
+    value = getattr(instance, name)
+    if isinstance(field, FileField):
+        return stage_file_value(field, instance, value)
+    return serialize_value(model, name, value)
+
+
 def serialize_object(
     model: type[Model],
     instance: Model,
@@ -61,9 +71,7 @@ def serialize_object(
     m2m_values: dict[str, Iterable[Model | int]] | None = None,
 ) -> dict[str, Any]:
     m2m_values = m2m_values or {}
-    payload: dict[str, Any] = {
-        name: serialize_value(model, name, getattr(instance, name)) for name in get_scalar_fields(model)
-    }
+    payload: dict[str, Any] = {name: _serialize_scalar(model, instance, name) for name in get_scalar_fields(model)}
     for name in get_m2m_fields(model):
         if name in m2m_values:
             source = m2m_values[name]

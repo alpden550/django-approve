@@ -7,6 +7,7 @@ from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models.signals import post_delete
 from django.forms import modelform_factory
 from django.test import RequestFactory, override_settings
@@ -35,6 +36,14 @@ class _FakeForm:
     def __init__(self, changed_data, cleaned_data):
         self.changed_data = changed_data
         self.cleaned_data = cleaned_data
+
+
+def _media_files():
+    field = Sample._meta.get_field("attachment")
+    try:
+        return set(field.storage.listdir("files/")[1])
+    except FileNotFoundError:
+        return set()
 
 
 def _request_by(requester):
@@ -223,6 +232,88 @@ class TestApprovalAdminMixinSaveModel:
         readonly = sample_admin.get_readonly_fields(_request_as(maker), sample)
 
         assert "amount" in readonly
+
+
+@pytest.mark.django_db
+class TestApprovalAdminMixinSaveModelFile:
+    @pytest.fixture
+    def sample_admin(self):
+        return SampleAdmin(Sample, AdminSite())
+
+    @pytest.fixture
+    def tracked_attachment(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Sample)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        return mixer.blend(
+            ApprovalConfig,
+            content_type=ContentType.objects.get_for_model(Sample),
+            tracked_fields=["attachment"],
+            is_enabled=True,
+        )
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    def test_save_model_stages_uploaded_file_and_reverts(self, sample_admin, tracked_attachment, maker):
+        sample = mixer.blend(Sample)
+        original_name = sample.attachment.name
+        upload = SimpleUploadedFile("new.txt", b"new-bytes")
+        form = _FakeForm(changed_data=["attachment"], cleaned_data={"attachment": upload})
+        sample.attachment = upload
+
+        sample_admin.save_model(_request_as(maker), sample, form, change=True)
+
+        cr = ChangeRequestField.objects.get(content_type=ContentType.objects.get_for_model(Sample), object_id=sample.pk)
+        field = Sample._meta.get_field("attachment")
+        assert cr.field_name == "attachment"
+        assert cr.old_value == original_name
+        assert cr.new_value.endswith(".txt")
+        assert cr.new_value != original_name
+        assert field.storage.exists(cr.new_value)
+        assert sample.attachment.name == original_name
+
+    def test_apply_update_attaches_staged_file(self, sample_admin, tracked_attachment, maker):
+        sample = mixer.blend(Sample)
+        upload = SimpleUploadedFile("new.txt", b"new-bytes")
+        form = _FakeForm(changed_data=["attachment"], cleaned_data={"attachment": upload})
+        sample.attachment = upload
+        sample_admin.save_model(_request_as(maker), sample, form, change=True)
+        cr = ChangeRequestField.objects.get(object_id=sample.pk)
+        checker = mixer.blend("auth.User")
+
+        from django_approve.services import apply_field
+
+        apply_field(cr, checker)
+
+        sample.refresh_from_db()
+        assert sample.attachment.name == cr.new_value
+        with sample.attachment.open() as fh:
+            assert fh.read() == b"new-bytes"
+
+    def test_duplicate_pending_update_discards_staged_file(self, sample_admin, tracked_attachment, maker):
+        sample = mixer.blend(Sample)
+        mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="attachment",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=sample.attachment.name,
+            new_value="files/existing.txt",
+            status=S.PENDING,
+            requested_by=mixer.blend("auth.User"),
+        )
+        before = _media_files()
+        upload = SimpleUploadedFile("dupe.txt", b"dupe")
+        form = _FakeForm(changed_data=["attachment"], cleaned_data={"attachment": upload})
+        sample.attachment = upload
+
+        sample_admin.save_model(_request_as(maker), sample, form, change=True)
+
+        assert _media_files() == before
+        assert ChangeRequestField.objects.filter(object_id=sample.pk).count() == 1
 
 
 @pytest.mark.django_db
@@ -552,7 +643,7 @@ class TestApprovalAdminMixinCreate:
             track_create=True,
         )
         sample_admin = SampleAdmin(Sample, AdminSite())
-        obj = Sample(name="s", amount=1, owner=maker)  # required FileField `attachment` cannot be snapshotted
+        obj = Sample(name="s", amount=1, owner=maker)  # required `attachment` empty -> full_clean rejects
         request = _request_as(maker)
 
         sample_admin.save_model(request, obj, _FakeForm([], {}), change=False)
@@ -571,6 +662,72 @@ class TestApprovalAdminMixinCreate:
 
         assert response.status_code == HTTPStatus.FOUND
         assert response.url == request.path
+
+
+@pytest.mark.django_db
+class TestApprovalAdminMixinCreateFile:
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    def _tracked_sample_admin(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Sample)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
+        mixer.blend(
+            ApprovalConfig,
+            content_type=ContentType.objects.get_for_model(Sample),
+            tracked_fields=["name", "amount"],
+            is_enabled=True,
+            track_create=True,
+        )
+        return SampleAdmin(Sample, AdminSite())
+
+    def test_add_with_file_diverted_to_pending_create(self, monkeypatch, maker):
+        sample_admin = self._tracked_sample_admin(monkeypatch)
+        obj = Sample(name="s", amount=1, owner=maker)
+        obj.attachment = SimpleUploadedFile("doc.txt", b"data")
+
+        request = _request_as(maker)
+        sample_admin.save_model(request, obj, _FakeForm([], {}), change=False)
+
+        cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.CREATE)
+        field = Sample._meta.get_field("attachment")
+        assert obj.pk is None
+        assert cr.payload["attachment"].endswith(".txt")
+        assert field.storage.exists(cr.payload["attachment"])
+        assert getattr(request, "_approval_error", False) is False
+
+    def test_apply_create_with_file_creates_object_with_file(self, monkeypatch, maker):
+        sample_admin = self._tracked_sample_admin(monkeypatch)
+        obj = Sample(name="s", amount=1, owner=maker)
+        obj.attachment = SimpleUploadedFile("doc.txt", b"data")
+        sample_admin.save_model(_request_as(maker), obj, _FakeForm([], {}), change=False)
+        cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.CREATE)
+        checker = mixer.blend("auth.User")
+
+        from django_approve.services import apply_create
+
+        apply_create(cr, checker)
+
+        created = Sample.objects.get(name="s")
+        assert created.attachment.name == cr.payload["attachment"]
+        with created.attachment.open() as fh:
+            assert fh.read() == b"data"
+
+    def test_create_validation_failure_discards_staged_files(self, monkeypatch, maker):
+        sample_admin = self._tracked_sample_admin(monkeypatch)
+        before = _media_files()
+        obj = Sample(name="s", owner=maker)  # required `amount` missing -> full_clean fails
+        obj.attachment = SimpleUploadedFile("bad.txt", b"bad")
+        request = _request_as(maker)
+
+        sample_admin.save_model(request, obj, _FakeForm([], {}), change=False)
+
+        assert _media_files() == before
+        assert request._approval_error is True
+        assert not ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.CREATE).exists()
 
 
 class TeamAdmin(ApprovalAdminMixin, admin.ModelAdmin):
@@ -705,6 +862,38 @@ class TestApprovalAdminMixinDeleteM2M:
         cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.DELETE)
         assert cr.payload["tags"] == sorted([group_a.pk, group_b.pk])
         assert Team.objects.filter(pk=team.pk).exists()
+
+
+@pytest.mark.django_db
+class TestApprovalAdminMixinDeleteFile:
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    def _tracked_delete_sample_admin(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Sample)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
+        mixer.blend(
+            ApprovalConfig,
+            content_type=ContentType.objects.get_for_model(Sample),
+            tracked_fields=[],
+            is_enabled=True,
+            track_delete=True,
+        )
+        return SampleAdmin(Sample, AdminSite())
+
+    def test_delete_request_snapshots_file_name_without_restaging(self, monkeypatch, maker):
+        sample_admin = self._tracked_delete_sample_admin(monkeypatch)
+        sample = mixer.blend(Sample)
+        original_name = sample.attachment.name
+
+        sample_admin.delete_model(_request_as(maker), sample)
+
+        cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.DELETE)
+        assert cr.payload["attachment"] == original_name
+        assert Sample.objects.filter(pk=sample.pk).exists()
 
 
 def _pending_create(model, payload, requested_by):

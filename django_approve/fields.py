@@ -11,12 +11,8 @@ from django_approve.cons import ObjectApprovalFlags
 from django_approve.models import ApprovalConfig
 from django_approve.registry import registry
 
-UNSUPPORTED_FIELDS = (models.FileField,)
-
 
 def _is_eligible(field: Field[Any, Any]) -> bool:
-    if isinstance(field, UNSUPPORTED_FIELDS):
-        return False
     if field.primary_key or not field.editable:
         return False
     return not (getattr(field, "auto_now", False) or getattr(field, "auto_now_add", False))
