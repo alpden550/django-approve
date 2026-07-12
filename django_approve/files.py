@@ -29,6 +29,12 @@ def stage_file_value(field: FileField, instance: Model, value: Any) -> str:
 
 
 def _delete_field_file(model: type[Model], field_name: str, value: Any) -> None:
+    """Delete the storage file named by `value`, but only for a live `FileField`.
+
+    Callers pass raw payload entries of any field type, so anything that is not a
+    non-empty storage name on a still-existing file field (a non-string value, a
+    renamed/removed field, a non-file field) is skipped.
+    """
     if not value or not isinstance(value, str):
         return
     try:

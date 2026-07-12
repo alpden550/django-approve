@@ -87,7 +87,9 @@ def cleanup_orphan_requests(sender: type[Model], instance: Model, **kwargs: Any)
 
     The target no longer exists, so the request can never be applied. Moving it
     out of `pending` releases the per-field lock while keeping the row as audit;
-    already terminal (`approved`/`rejected`) requests are left untouched.
+    already terminal (`approved`/`rejected`) requests are left untouched. Any
+    files staged for those requests are discarded on commit, since they will
+    never be adopted by an object.
     """
     if not registry.is_registered(sender):
         return

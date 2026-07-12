@@ -89,12 +89,13 @@ when it is concrete and editable, and is **not**:
 
 - the primary key,
 - non-editable,
-- an `auto_now` / `auto_now_add` timestamp,
-- a `FileField` / `ImageField` (not supported).
+- an `auto_now` / `auto_now_add` timestamp.
 
-`ManyToManyField`s are eligible too, as long as they use Django's
-auto-created through table — a custom `through=` model isn't supported and
-is excluded, same as files.
+`FileField` / `ImageField` are eligible too — an upload submitted for approval is
+written to the field's storage at submit time and the pending request stores only
+its name (see [Supported field types](#supported-field-types)). `ManyToManyField`s
+are eligible as long as they use Django's auto-created through table — a custom
+`through=` model isn't supported and is excluded.
 
 To narrow the set further, pass `fields` — it is intersected with the eligible
 candidates:
@@ -198,9 +199,10 @@ can gate creation with an empty tracked-fields list.
 
 - Admin only — calling `.save()` / `Model.objects.create()` from code bypasses
   it (same caveat as field updates).
-- Snapshots exclude `FileField` / `ImageField`. A model with a **required**
-  field of those types is rejected at submit time rather than filing an
-  unapprovable request.
+- `FileField` / `ImageField` uploads are written to storage at submit time and
+  the snapshot stores the name; the file is discarded if the request is rejected
+  or cancelled. A **required** file left empty still fails validation at submit
+  time, as it would in a normal add.
 - `ManyToManyField`s are captured from the add form (the object has no pk yet
   to read them from) and applied with `.set()` after the object is saved on
   approval; a related object deleted before approval fails with
@@ -281,7 +283,7 @@ startup) so they are registered before the admin runs.
 
 ## Supported field types
 
-Any concrete, editable field is supported, with three serialization paths:
+Any concrete, editable field is supported, with four serialization paths:
 
 - **Relations** (`ForeignKey`, `OneToOneField`) — stored as the related
   object's `.pk`, restored via `related_model._base_manager.get(pk=...)`; raises
@@ -294,15 +296,23 @@ Any concrete, editable field is supported, with three serialization paths:
   conflicts, but that guard is best-effort: the approval-time lock is taken on
   the target row, not the m2m through-table, so a concurrent relation write that
   bypasses the admin can be overwritten rather than flagged.
+- **`FileField` / `ImageField`** — the uploaded file is written to the field's
+  own storage under its normal `upload_to` at submit time, and only the storage
+  **name** is stored in the request. On approval the object simply adopts that
+  name (no copy). The library deletes a staged upload if its request is rejected,
+  cancelled, or orphaned by the target's deletion, but never touches the object's
+  previous file on replace — that lifecycle is Django's default (pair it with
+  [`django-cleanup`](https://github.com/un1t/django-cleanup) if you want old
+  files removed).
 - **Everything else** — stored via `field.get_prep_value()` encoded with
   `DjangoJSONEncoder` (covers `str` / `int` / `bool`, `Decimal`, `date` /
   `datetime` / `time` / `timedelta`, `UUID`, `JSONField`, …), restored via
   `field.to_python()`.
 
-Not supported: `FileField` / `ImageField`; `ManyToManyField`s with a custom
-(non-auto-created) `through=` model — auto-created through tables are supported,
-see above; and (as for any tracked field) the primary key, non-editable, and
-`auto_now` / `auto_now_add` fields.
+Not supported: `ManyToManyField`s with a custom (non-auto-created) `through=`
+model — auto-created through tables are supported, see above; and (as for any
+tracked field) the primary key, non-editable, and `auto_now` / `auto_now_add`
+fields.
 
 ## Screenshots
 
@@ -348,6 +358,14 @@ see above; and (as for any tracked field) the primary key, non-editable, and
 
 ![Target change form banner showing demo_fk and demo_m2m diffs resolved to related-object labels](docs/screenshots/pending_fk_m2m.png)
 ![Reviewer diff card for a ManyToMany field resolved to related-object labels](docs/screenshots/approve_m2m.png)
+
+</details>
+
+<details>
+<summary>File / Image fields: create and update store the storage name</summary>
+
+![Pending create request snapshotting an ImageField as its storage name](docs/screenshots/create_img.png)
+![Pending update to an ImageField shown as a current → requested storage-name diff](docs/screenshots/update_img.png)
 
 </details>
 
