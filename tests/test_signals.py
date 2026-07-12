@@ -4,6 +4,8 @@ from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
+from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models.signals import post_delete
 from django.test import RequestFactory, override_settings
 from mixer.backend.django import mixer
@@ -85,6 +87,28 @@ class TestOrphanCleanup:
 
         survivor.refresh_from_db()
         assert survivor.status == ApprovalStatusChoices.PENDING
+
+    def test_orphan_cleanup_discards_staged_update_file(self, django_capture_on_commit_callbacks):
+        sample = mixer.blend(Sample)
+        field = Sample._meta.get_field("attachment")
+        staged = field.storage.save("files/orphan.txt", ContentFile(b"x"))
+        cr = mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="attachment",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=sample.attachment.name,
+            new_value=staged,
+            status=ApprovalStatusChoices.PENDING,
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            sample.delete()
+
+        cr.refresh_from_db()
+        assert cr.status == ApprovalStatusChoices.DELETED
+        assert not field.storage.exists(staged)
 
 
 @pytest.mark.django_db
@@ -330,3 +354,71 @@ class TestRequestSignals:
         assert len(sink["cancelled"]) == 1
         assert sink["approved"] == []
         assert sink["rejected"] == []
+
+
+@pytest.mark.django_db
+class TestFileCleanupOnTerminal:
+    @pytest.fixture
+    def sample_admin(self):
+        return _SampleAdmin(Sample, AdminSite())
+
+    @pytest.fixture
+    def change_admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    @pytest.fixture(autouse=True)
+    def tracked_attachment(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Sample)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        return mixer.blend(
+            ApprovalConfig,
+            content_type=ContentType.objects.get_for_model(Sample),
+            tracked_fields=["attachment"],
+            is_enabled=True,
+        )
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    @pytest.fixture
+    def checker(self):
+        return mixer.blend("auth.User")
+
+    def _submit_file_update(self, sample_admin, maker):
+        sample = mixer.blend(Sample)
+        old_name = sample.attachment.name
+        upload = SimpleUploadedFile("new.txt", b"new")
+        form = _FakeForm(changed_data=["attachment"], cleaned_data={"attachment": upload})
+        sample.attachment = upload
+        sample_admin.save_model(_admin_request(maker), sample, form, change=True)
+        cr = ChangeRequestField.objects.get(object_id=sample.pk)
+        return cr, old_name
+
+    def test_reject_deletes_staged_file_but_keeps_old(
+        self, sample_admin, change_admin, maker, checker, django_capture_on_commit_callbacks
+    ):
+        cr, old_name = self._submit_file_update(sample_admin, maker)
+        field = Sample._meta.get_field("attachment")
+        assert field.storage.exists(cr.new_value)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            change_admin.reject(_admin_request(checker, post=True), ChangeRequestField.objects.filter(pk=cr.pk))
+
+        assert not field.storage.exists(cr.new_value)
+        assert field.storage.exists(old_name)
+
+    def test_author_cancel_deletes_staged_file_but_keeps_old(
+        self, sample_admin, change_admin, maker, django_capture_on_commit_callbacks
+    ):
+        cr, old_name = self._submit_file_update(sample_admin, maker)
+        field = Sample._meta.get_field("attachment")
+        cr.status = ApprovalStatusChoices.CANCELLED
+        form = _FakeForm(changed_data=["status"], cleaned_data={})
+
+        with django_capture_on_commit_callbacks(execute=True):
+            change_admin.save_model(_admin_request(maker, post=True), cr, form, change=True)
+
+        assert not field.storage.exists(cr.new_value)
+        assert field.storage.exists(old_name)

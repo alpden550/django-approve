@@ -10,6 +10,7 @@ from django.dispatch import Signal
 from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices
 from django_approve.fields import prune_tracked_fields
+from django_approve.files import discard_staged_files
 from django_approve.models import ApprovalConfig, ChangeRequestField
 from django_approve.registry import registry
 
@@ -72,19 +73,33 @@ def ensure_approval_group(sender: AppConfig, **kwargs: Any) -> None:
     group.permissions.set(permissions)
 
 
+def discard_staged_files_on_terminal(
+    sender: type[ChangeRequestField],
+    change_request: ChangeRequestField,
+    **kwargs: Any,
+) -> None:
+    """Delete files staged for a request that was rejected or cancelled."""
+    discard_staged_files(change_request)
+
+
 def cleanup_orphan_requests(sender: type[Model], instance: Model, **kwargs: Any) -> None:
     """Mark pending requests of a deleted target as `deleted`.
 
     The target no longer exists, so the request can never be applied. Moving it
     out of `pending` releases the per-field lock while keeping the row as audit;
-    already terminal (`approved`/`rejected`) requests are left untouched.
+    already terminal (`approved`/`rejected`) requests are left untouched. Any
+    files staged for those requests are discarded on commit, since they will
+    never be adopted by an object.
     """
     if not registry.is_registered(sender):
         return
 
     content_type = ContentType.objects.get_for_model(sender)
-    ChangeRequestField.objects.filter(
+    pending = ChangeRequestField.objects.filter(
         content_type=content_type,
         object_id=instance.pk,
         status=ApprovalStatusChoices.PENDING,
-    ).update(status=ApprovalStatusChoices.DELETED)
+    )
+    for change_request in pending:
+        transaction.on_commit(lambda cr=change_request: discard_staged_files(cr))
+    pending.update(status=ApprovalStatusChoices.DELETED)

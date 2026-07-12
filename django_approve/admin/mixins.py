@@ -7,6 +7,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Model
+from django.db.models.fields.files import FileField
 from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 
@@ -17,6 +18,7 @@ from django_approve.fields import (
     tracks_create,
     tracks_delete,
 )
+from django_approve.files import discard_payload_files, stage_file_value
 from django_approve.models import ChangeRequestField
 from django_approve.registry import registry
 from django_approve.serializers import (
@@ -168,9 +170,13 @@ class ApprovalAdminMixin(_Base):
         unique constraint rejects the duplicate. The insert runs in its own savepoint, so a
         conflict on one field doesn't poison the others or the admin transaction.
         """
+        field = obj.__class__._meta.get_field(name)
         if name in get_m2m_fields(obj.__class__):
             old_value = serialize_m2m_value(getattr(original, name).all())
             new_value = serialize_m2m_value(form.cleaned_data[name])
+        elif isinstance(field, FileField):
+            old_value = serialize_value(obj.__class__, name, getattr(original, name))
+            new_value = stage_file_value(field, obj, form.cleaned_data[name])
         else:
             old_value = serialize_value(obj.__class__, name, getattr(original, name))
             new_value = serialize_value(obj.__class__, name, form.cleaned_data[name])
@@ -187,6 +193,8 @@ class ApprovalAdminMixin(_Base):
                     requested_by=request.user,
                 )
         except IntegrityError:
+            if isinstance(field, FileField) and new_value:
+                field.storage.delete(new_value)  # pyrefly: ignore [bad-argument-type]
             return False
         emit_on_commit(request_created, change_request)
         return True
@@ -208,6 +216,7 @@ class ApprovalAdminMixin(_Base):
         try:
             build_create_instance(obj.__class__, payload)
         except (ValidationError, ObjectDoesNotExist) as exc:
+            discard_payload_files(obj.__class__, payload)
             request._approval_error = True
             self.message_user(
                 request,
@@ -228,6 +237,7 @@ class ApprovalAdminMixin(_Base):
                     requested_by=request.user,
                 )
         except IntegrityError:
+            discard_payload_files(obj.__class__, payload)
             self.message_user(
                 request,
                 "An identical creation is already awaiting approval.",

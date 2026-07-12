@@ -3,6 +3,7 @@ from decimal import Decimal
 
 import pytest
 from django.contrib.auth.models import Group, User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from hypothesis import given
 from hypothesis import strategies as st
 from mixer.backend.django import mixer
@@ -73,9 +74,22 @@ class TestObjectSerializers:
         assert payload["name"] == "n"
         assert payload["amount"] == 7
         assert payload["owner"] == owner.pk
-        assert "attachment" not in payload  # FileField excluded
+        assert payload["attachment"] == sample.attachment.name  # FileField as storage name
         assert payload["tags"] == []  # M2M included as pk list
         assert "id" not in payload  # pk excluded
+
+    def test_serialize_object_stages_uploaded_file(self):
+        owner = mixer.blend(User)
+        sample = Sample(name="n", amount=1, owner=owner)
+        sample.attachment = SimpleUploadedFile("doc.txt", b"hi")
+
+        from django_approve.serializers import serialize_object
+
+        payload = serialize_object(Sample, sample)
+
+        field = Sample._meta.get_field("attachment")
+        assert payload["attachment"].endswith(".txt")
+        assert field.storage.exists(payload["attachment"])
 
     def test_serialize_object_snapshots_m2m_from_instance_sorted(self):
         owner = mixer.blend(User)

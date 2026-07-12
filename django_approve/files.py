@@ -1,0 +1,72 @@
+from typing import TYPE_CHECKING, Any
+
+from django.core.exceptions import FieldDoesNotExist
+from django.db.models import Model
+from django.db.models.fields.files import FieldFile, FileField
+
+from django_approve.cons import ChangeTypeChoices
+
+if TYPE_CHECKING:
+    from django_approve.models import ChangeRequestField
+
+
+def stage_file_value(field: FileField, instance: Model, value: Any) -> str:
+    """Persist a file-field value to storage if needed and return its stored name.
+
+    An already-committed `FieldFile` (a value already in storage) is returned by
+    name without re-saving. A fresh upload — a raw `UploadedFile` or an
+    uncommitted `FieldFile` wrapping one — is written to the field's storage under
+    its normal `upload_to` path. Falsy values (`None`, `""`, or a `False` "clear")
+    return `""`.
+    """
+    if not value:
+        return ""
+    if isinstance(value, FieldFile) and getattr(value, "_committed", False):
+        return value.name or ""
+    content = value.file if isinstance(value, FieldFile) else value
+    name = field.generate_filename(instance, value.name)
+    return field.storage.save(name, content)
+
+
+def _delete_field_file(model: type[Model], field_name: str, value: Any) -> None:
+    """Delete the storage file named by `value`, but only for a live `FileField`.
+
+    Callers pass raw payload entries of any field type, so anything that is not a
+    non-empty storage name on a still-existing file field (a non-string value, a
+    renamed/removed field, a non-file field) is skipped.
+    """
+    if not value or not isinstance(value, str):
+        return
+    try:
+        field = model._meta.get_field(field_name)
+    except FieldDoesNotExist:
+        return
+    if isinstance(field, FileField):
+        field.storage.delete(value)
+
+
+def discard_payload_files(model: type[Model], payload: dict[str, Any] | None) -> None:
+    """Delete every staged file-field value in a create/delete payload."""
+    for name, value in (payload or {}).items():
+        _delete_field_file(model, name, value)
+
+
+def discard_staged_files(change_request: "ChangeRequestField") -> None:
+    """Delete files this library staged for a request that is leaving `pending` unapplied.
+
+    Only removes files the approval flow itself wrote to storage: an update's
+    `new_value` upload, or every file-field value in a create `payload`. A delete
+    request's payload references the live object's files, so it is a no-op — as is
+    a request whose model or field no longer resolves.
+    """
+    content_type = change_request.content_type
+    if content_type is None:
+        return
+    model = content_type.model_class()  # pyrefly: ignore [missing-attribute]
+    if model is None:
+        return
+
+    if change_request.change_type == ChangeTypeChoices.UPDATE:
+        _delete_field_file(model, change_request.field_name, change_request.new_value)
+    elif change_request.change_type == ChangeTypeChoices.CREATE:
+        discard_payload_files(model, change_request.payload)

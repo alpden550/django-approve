@@ -36,3 +36,8 @@ class Crew(models.Model):
 class Team(models.Model):
     name = models.CharField(max_length=50)
     tags = models.ManyToManyField("auth.Group", blank=True)
+
+
+class Photo(models.Model):
+    caption = models.CharField(max_length=50)
+    image = models.ImageField(upload_to="images/", null=True, blank=True)
