@@ -6,6 +6,7 @@ from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
 from django.db.models import Model, QuerySet
 from django.http import HttpRequest
+from django.template.response import TemplateResponse
 from django.utils import timezone
 
 from django_approve.admin.filters import TargetModelFilter
@@ -286,23 +287,51 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         updated = releasable.update(assignee=None, updated=timezone.now())
         self.message_user(request, f"Released: {updated}")
 
-    @admin.action(description="Reject selected change requests")
-    def reject(self, request: HttpRequest, queryset: QuerySet[ChangeRequestField]) -> None:
-        ids = list(queryset.filter(status=ApprovalStatusChoices.PENDING).values_list("pk", flat=True))
+    def _apply_reject(self, request: HttpRequest, ids: list[int], note: str) -> int:
         with transaction.atomic():
-            locked = list(
-                ChangeRequestField.objects.select_for_update().filter(
-                    pk__in=ids,
-                    status=ApprovalStatusChoices.PENDING,
-                ),
+            locked = ChangeRequestField.objects.select_for_update().filter(
+                pk__in=ids,
+                status=ApprovalStatusChoices.PENDING,
             )
-            ChangeRequestField.objects.filter(pk__in=[cr.pk for cr in locked]).update(
+            allowed = [cr for cr in locked if self._can_decide(cr, request.user)]  # pyrefly: ignore [bad-argument-type]
+            ChangeRequestField.objects.filter(pk__in=[cr.pk for cr in allowed]).update(
                 status=ApprovalStatusChoices.REJECTED,
                 approved_by=request.user,
+                decision_note=note,
                 updated=timezone.now(),
             )
-            for change_request in locked:
+            for change_request in allowed:
                 change_request.status = ApprovalStatusChoices.REJECTED
                 change_request.approved_by = request.user  # pyrefly: ignore [bad-assignment]
+                change_request.decision_note = note
                 emit_on_commit(request_rejected, change_request)
-        self.message_user(request, f"Rejected: {len(locked)}")
+        return len(allowed)
+
+    def _reject_confirmation(
+        self,
+        request: HttpRequest,
+        queryset: QuerySet[ChangeRequestField],
+        error: str = "",
+    ) -> TemplateResponse:
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "Reject change requests",
+            "queryset": queryset,
+            "decision_note": request.POST.get("decision_note", ""),
+            "error": error,
+        }
+        return TemplateResponse(request, "django_approve/reject_confirmation.html", context)
+
+    @admin.action(description="Reject selected change requests")
+    def reject(self, request: HttpRequest, queryset: QuerySet[ChangeRequestField]) -> TemplateResponse | None:
+        pending = queryset.filter(status=ApprovalStatusChoices.PENDING)
+        if not request.POST.get("confirm_reject"):
+            return self._reject_confirmation(request, pending)
+
+        note = request.POST.get("decision_note", "").strip()
+        if not note:
+            return self._reject_confirmation(request, pending, error="A reason is required to reject.")
+
+        count = self._apply_reject(request, list(pending.values_list("pk", flat=True)), note)
+        self.message_user(request, f"Rejected: {count}")
+        return None

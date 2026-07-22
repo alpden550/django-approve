@@ -144,3 +144,86 @@ class TestDecisionNoteForm:
         cr.status = S.REJECTED
         cr.save(update_fields=["status"])
         assert "decision_note" in admin_obj.get_readonly_fields(request_as(reviewer), obj=cr)
+
+
+@pytest.mark.django_db
+class TestBatchRejectPage:
+    def _admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    def test_first_call_renders_confirmation(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        request = post_request(reviewer, {"action": "reject", "_selected_action": [str(cr.pk)]})
+
+        response = admin_obj.reject(request, ChangeRequestField.objects.filter(pk=cr.pk))
+
+        assert response is not None
+        cr.refresh_from_db()
+        assert cr.status == S.PENDING
+
+    def test_confirm_applies_note_to_all(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr1 = request_by(mixer.blend("auth.User"))
+        cr2 = request_by(mixer.blend("auth.User"))
+        request = post_request(
+            reviewer,
+            {
+                "action": "reject",
+                "_selected_action": [str(cr1.pk), str(cr2.pk)],
+                "confirm_reject": "1",
+                "decision_note": "duplicate batch",
+            },
+        )
+
+        result = admin_obj.reject(request, ChangeRequestField.objects.filter(pk__in=[cr1.pk, cr2.pk]))
+
+        assert result is None
+        for cr in (cr1, cr2):
+            cr.refresh_from_db()
+            assert cr.status == S.REJECTED
+            assert cr.decision_note == "duplicate batch"
+
+    def test_confirm_without_note_re_renders(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        request = post_request(
+            reviewer,
+            {
+                "action": "reject",
+                "_selected_action": [str(cr.pk)],
+                "confirm_reject": "1",
+                "decision_note": "   ",
+            },
+        )
+
+        response = admin_obj.reject(request, ChangeRequestField.objects.filter(pk=cr.pk))
+
+        assert response is not None
+        cr.refresh_from_db()
+        assert cr.status == S.PENDING
+
+    def test_confirm_skips_request_claimed_by_another(self):
+        admin_obj = self._admin()
+        a, b = mixer.blend("auth.User"), mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        cr.assignee = a
+        cr.save(update_fields=["assignee"])
+        request = post_request(
+            b,
+            {
+                "action": "reject",
+                "_selected_action": [str(cr.pk)],
+                "confirm_reject": "1",
+                "decision_note": "not mine",
+            },
+        )
+
+        admin_obj.reject(request, ChangeRequestField.objects.filter(pk=cr.pk))
+
+        cr.refresh_from_db()
+        assert cr.status == S.PENDING
+        assert cr.decision_note == ""

@@ -1,0 +1,24 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+  <form method="post">{% csrf_token %}
+    <p>Reject {{ queryset|length }} selected change request(s). A reason is required.</p>
+    {% if error %}<p class="errornote">{{ error }}</p>{% endif %}
+    <ul>
+      {% for obj in queryset %}
+        <li>{{ obj }}</li>
+      {% endfor %}
+    </ul>
+    <p>
+      <label for="id_decision_note">Reason:</label><br>
+      <textarea name="decision_note" id="id_decision_note" rows="4" cols="60">{{ decision_note }}</textarea>
+    </p>
+    {% for obj in queryset %}
+      <input type="hidden" name="_selected_action" value="{{ obj.pk }}">
+    {% endfor %}
+    <input type="hidden" name="action" value="reject">
+    <input type="hidden" name="confirm_reject" value="1">
+    <input type="submit" value="Reject">
+    <a href="#" class="button cancel-link" onclick="history.back(); return false;">Cancel</a>
+  </form>
+{% endblock %}

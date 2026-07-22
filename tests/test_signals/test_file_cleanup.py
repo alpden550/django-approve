@@ -60,7 +60,10 @@ class TestFileCleanupOnTerminal:
         assert field.storage.exists(cr.new_value)
 
         with django_capture_on_commit_callbacks(execute=True):
-            change_admin.reject(post_request(checker), ChangeRequestField.objects.filter(pk=cr.pk))
+            change_admin.reject(
+                post_request(checker, {"confirm_reject": "1", "decision_note": "no"}),
+                ChangeRequestField.objects.filter(pk=cr.pk),
+            )
 
         assert not field.storage.exists(cr.new_value)
         assert field.storage.exists(old_name)

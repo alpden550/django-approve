@@ -152,7 +152,7 @@ class TestRequestSignals:
 
         with django_capture_on_commit_callbacks(execute=True):
             change_admin.reject(
-                post_request(checker),
+                post_request(checker, {"confirm_reject": "1", "decision_note": "no"}),
                 ChangeRequestField.objects.filter(pk=change_request.pk),
             )
 
