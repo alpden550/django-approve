@@ -126,6 +126,13 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         return False
 
     @staticmethod
+    def _can_decide(obj: ChangeRequestField, user: AbstractBaseUser) -> bool:
+        """A reviewer may decide an unclaimed request, or one they hold; superuser always may."""
+        if obj.assignee_id is None:
+            return True
+        return obj.assignee_id == user.pk or bool(user.is_superuser)  # pyrefly: ignore [missing-attribute]
+
+    @staticmethod
     def _allowed_statuses(obj: ChangeRequestField, user: AbstractBaseUser) -> list[tuple[str, str]]:
         """Status choices selectable in the form for the given user.
 
@@ -190,6 +197,13 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         if "status" not in form.changed_data:
             super().save_model(request, obj, form, change)
             return
+
+        if not self._can_decide(obj, request.user):
+            self.message_user(request, "This request is claimed by another reviewer.", level=messages.ERROR)
+            return
+
+        if obj.assignee_id is None:
+            obj.assignee = request.user
 
         obj.approved_by = request.user
         if obj.status == ApprovalStatusChoices.APPROVED:
