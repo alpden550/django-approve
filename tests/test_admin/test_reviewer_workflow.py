@@ -57,3 +57,51 @@ class TestAssigneeLock:
         admin_obj.save_model(request, cr, form, change=True)
         cr.refresh_from_db()
         assert cr.status == S.PENDING
+
+
+@pytest.mark.django_db
+class TestClaimRelease:
+    def _admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    def test_claim_sets_assignee_on_unassigned(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        request = post_request(reviewer)
+        admin_obj.claim(request, ChangeRequestField.objects.filter(pk=cr.pk))
+        cr.refresh_from_db()
+        assert cr.assignee_id == reviewer.pk
+
+    def test_claim_skips_request_held_by_another(self):
+        admin_obj = self._admin()
+        a, b = mixer.blend("auth.User"), mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        cr.assignee = a
+        cr.save(update_fields=["assignee"])
+        request = post_request(b)
+        admin_obj.claim(request, ChangeRequestField.objects.filter(pk=cr.pk))
+        cr.refresh_from_db()
+        assert cr.assignee_id == a.pk  # untouched
+
+    def test_release_by_assignee_clears(self):
+        admin_obj = self._admin()
+        a = mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        cr.assignee = a
+        cr.save(update_fields=["assignee"])
+        request = post_request(a)
+        admin_obj.release(request, ChangeRequestField.objects.filter(pk=cr.pk))
+        cr.refresh_from_db()
+        assert cr.assignee_id is None
+
+    def test_release_by_other_reviewer_is_ignored(self):
+        admin_obj = self._admin()
+        a, b = mixer.blend("auth.User"), mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        cr.assignee = a
+        cr.save(update_fields=["assignee"])
+        request = post_request(b)
+        admin_obj.release(request, ChangeRequestField.objects.filter(pk=cr.pk))
+        cr.refresh_from_db()
+        assert cr.assignee_id == a.pk  # only assignee or superuser may release

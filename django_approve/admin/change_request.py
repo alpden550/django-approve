@@ -52,7 +52,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         "requested_by",
         "approved_by",
     )
-    actions = ("approve", "reject")
+    actions = ("approve", "reject", "claim", "release")
     list_select_related = ("content_type", "requested_by", "approved_by")
     change_form_template = "django_approve/changerequest_change_form.html"
 
@@ -259,6 +259,20 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         if outcomes["blocked"]:
             msg += f"; skipped (self-approval): {outcomes['blocked']}"
         self.message_user(request, msg)
+
+    @admin.action(description="Claim selected change requests")
+    def claim(self, request: HttpRequest, queryset: QuerySet[ChangeRequestField]) -> None:
+        claimable = queryset.filter(status=ApprovalStatusChoices.PENDING, assignee__isnull=True)
+        updated = claimable.update(assignee=request.user, updated=timezone.now())
+        self.message_user(request, f"Claimed: {updated}")
+
+    @admin.action(description="Release selected change requests")
+    def release(self, request: HttpRequest, queryset: QuerySet[ChangeRequestField]) -> None:
+        releasable = queryset.filter(status=ApprovalStatusChoices.PENDING)
+        if not request.user.is_superuser:  # pyrefly: ignore [missing-attribute]
+            releasable = releasable.filter(assignee=request.user)
+        updated = releasable.update(assignee=None, updated=timezone.now())
+        self.message_user(request, f"Released: {updated}")
 
     @admin.action(description="Reject selected change requests")
     def reject(self, request: HttpRequest, queryset: QuerySet[ChangeRequestField]) -> None:
