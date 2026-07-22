@@ -40,6 +40,14 @@ class ChangeRequestField(models.Model):
         blank=True,
         related_name="approved_change_fields",
     )
+    assignee = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_change_fields",
+    )
+    decision_note = models.TextField(blank=True, default="")
 
     class Meta:
         verbose_name = "change request field"

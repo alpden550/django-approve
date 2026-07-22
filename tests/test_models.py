@@ -1,11 +1,15 @@
 import pytest
+from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from mixer.backend.django import mixer
 
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.models import ApprovalConfig, ChangeRequestField
 from tests.models import Sample
+
+User = get_user_model()
 
 
 def _ct():
@@ -209,6 +213,32 @@ class TestChangeRequestDeleteConstraints:
                 change_type=ChangeTypeChoices.DELETE,
                 payload={"amount": 2},
             )
+
+
+@pytest.mark.django_db
+class TestReviewDecisionFields:
+    def _pending_update(self, **extra):
+        sample = mixer.blend(Sample)
+        return ChangeRequestField.objects.create(
+            content_type=_ct(),
+            object_id=sample.pk,
+            field_name="amount",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=1,
+            new_value=2,
+            status=ApprovalStatusChoices.PENDING,
+            **extra,
+        )
+
+    def test_decision_note_defaults_to_empty_string(self):
+        cr = self._pending_update()
+        assert cr.decision_note == ""
+
+    def test_assignee_defaults_to_none_and_sets(self):
+        reviewer = mixer.blend(User)
+        cr = self._pending_update(assignee=reviewer)
+        assert cr.assignee_id == reviewer.pk
+        assert reviewer.assigned_change_fields.get() == cr
 
 
 @pytest.mark.django_db
