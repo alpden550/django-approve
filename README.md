@@ -75,7 +75,7 @@ only when at least one `pending` request exists.
 ### 1. Register a model
 
 ```python
-from django_approve.registry import register
+from django_approve import register
 
 @register
 class Employee(models.Model):
@@ -146,6 +146,40 @@ directly:
 > bypasses it entirely and writes straight to the row. For the same guarantee
 > outside the admin, call `apply_field` yourself or add your own guard — there
 > is no model-level enforcement.
+
+### 4. Custom `save_model` / `delete_model`
+
+The mixin works through `save_model` and `delete_model`. If your `ModelAdmin`
+overrides one of them without calling `super()`, the flow is off: the write goes
+straight to the database and no change request is created.
+
+To let some users write directly (and everyone else go through approval), call
+`super()` for those who must file a request and `admin.ModelAdmin` for those who
+may bypass it:
+
+```python
+def must_request(user) -> bool:
+    return not user.groups.filter(name="Release managers").exists()
+
+
+class EmployeeAdmin(ApprovalAdminMixin, admin.ModelAdmin):
+    def save_model(self, request, obj, form, change):
+        if must_request(request.user):
+            super().save_model(request, obj, form, change)
+        else:
+            admin.ModelAdmin.save_model(self, request, obj, form, change)
+
+    def delete_model(self, request, obj):
+        if must_request(request.user):
+            super().delete_model(request, obj)
+        else:
+            admin.ModelAdmin.delete_model(self, request, obj)
+```
+
+`admin.ModelAdmin.save_model(self, ...)` is called explicitly to step over the
+mixin and do a plain write. Note that this only skips the diversion — locked
+fields still come from `get_readonly_fields`, override it too if such a user
+should be able to edit a field with a pending request.
 
 ## Statuses
 
