@@ -101,6 +101,14 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         return [(name, value) for name, value in (payload or {}).items() if value not in empty]
 
     @staticmethod
+    def _status_context(obj: ChangeRequestField) -> dict[str, object]:
+        """Lets the card headline say what happened instead of always promising approval."""
+        return {
+            "is_pending": obj.status == ApprovalStatusChoices.PENDING,
+            "status_label": ApprovalStatusChoices(obj.status).label,
+        }
+
+    @staticmethod
     def _payload_context(obj: ChangeRequestField | None) -> dict[str, object]:
         if obj is None or obj.change_type not in ChangeRequestFieldAdmin._PAYLOAD_CHANGE_TYPES or not obj.payload:
             return {}
@@ -114,6 +122,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
             "payload_items": items,
             "payload_model": model,
             "payload_is_delete": obj.change_type == ChangeTypeChoices.DELETE,
+            **ChangeRequestFieldAdmin._status_context(obj),
         }
 
     @staticmethod
@@ -125,6 +134,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
             "update_field": obj.field_name,
             "update_old": resolve_display_value(model_cls, obj.field_name, obj.old_value),
             "update_new": resolve_display_value(model_cls, obj.field_name, obj.new_value),
+            **ChangeRequestFieldAdmin._status_context(obj),
         }
 
     def change_view(self, request, object_id, form_url="", extra_context=None):

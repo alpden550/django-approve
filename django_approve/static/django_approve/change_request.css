@@ -11,6 +11,10 @@
   border-left-color: #f0ad4e;
 }
 
+.dja-payload--resolved {
+  border-left-color: #8c8c8c;
+}
+
 .dja-payload table {
   width: 100%;
   border-collapse: collapse;
@@ -53,6 +57,11 @@
 
 .dja-payload--update .dja-payload__title {
   background: #f0ad4e;
+  color: #fff;
+}
+
+.dja-payload--resolved .dja-payload__title {
+  background: #8c8c8c;
   color: #fff;
 }
 

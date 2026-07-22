@@ -287,6 +287,34 @@ class TestChangeRequestFieldAdminCreate:
 
         assert change_admin._update_context(cr) == {}
 
+    def test_update_context_marks_pending(self, change_admin):
+        update_cr = request_by(mixer.blend("auth.User"))
+
+        ctx = change_admin._update_context(update_cr)
+
+        assert ctx["is_pending"] is True
+        assert ctx["status_label"] == "pending"
+
+    def test_update_context_marks_terminal(self, change_admin):
+        update_cr = request_by(mixer.blend("auth.User"))
+        update_cr.status = S.REJECTED
+        update_cr.save(update_fields=["status"])
+
+        ctx = change_admin._update_context(update_cr)
+
+        assert ctx["is_pending"] is False
+        assert ctx["status_label"] == "rejected"
+
+    def test_payload_context_marks_terminal(self, change_admin):
+        cr = pending_create(Widget, {"name": "w"}, requested_by=mixer.blend("auth.User"))
+        cr.status = S.APPROVED
+        cr.save(update_fields=["status"])
+
+        ctx = change_admin._payload_context(cr)
+
+        assert ctx["is_pending"] is False
+        assert ctx["status_label"] == "approved"
+
     def test_payload_context_resolves_fk_and_m2m_to_labels(self, change_admin):
         owner = mixer.blend("auth.User", username="alice")
         group_a = mixer.blend(Group, name="alpha")

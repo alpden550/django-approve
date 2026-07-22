@@ -1,5 +1,7 @@
-<div class="module dja-payload {% if is_delete %}dja-payload--delete{% else %}dja-payload--create{% endif %}">
-  {% if is_delete %}
+<div class="module dja-payload {% if not is_pending %}dja-payload--resolved{% elif is_delete %}dja-payload--delete{% else %}dja-payload--create{% endif %}">
+  {% if not is_pending %}
+    <h2 class="dja-payload__title">{% if is_delete %}Deletion{% else %}New {{ model }}{% endif %} — {{ status_label|lower }}</h2>
+  {% elif is_delete %}
     <h2 class="dja-payload__title">{{ model }} — will be deleted when approved</h2>
   {% else %}
     <h2 class="dja-payload__title">New {{ model }} — will be created when approved</h2>
