@@ -13,8 +13,7 @@ from django_approve.cons import ChangeTypeChoices
 from django_approve.models import ApprovalConfig, ChangeRequestField
 from django_approve.registry import ApprovalRegistry
 from django_approve.signals import cleanup_orphan_requests
-from tests.models import Sample, Team, Widget
-from tests.test_admin.helpers import (
+from tests.helpers import (
     OLD_AMOUNT,
     S,
     SampleAdmin,
@@ -23,6 +22,7 @@ from tests.test_admin.helpers import (
     post_request,
     request_as,
 )
+from tests.models import Sample, Team, Widget
 
 
 @pytest.mark.django_db

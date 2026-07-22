@@ -1,37 +1,11 @@
-from django.contrib import admin
 from django.contrib.contenttypes.models import ContentType
-from django.contrib.messages.storage.fallback import FallbackStorage
-from django.test import RequestFactory
 from mixer.backend.django import mixer
 
-from django_approve.admin.mixins import ApprovalAdminMixin
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.models import ChangeRequestField
 from django_approve.serializers import compute_payload_hash
+from tests.helpers import S
 from tests.models import Sample
-
-S = ApprovalStatusChoices
-
-OLD_AMOUNT = 10
-NEW_AMOUNT = 20
-
-
-class SampleAdmin(ApprovalAdminMixin, admin.ModelAdmin):
-    pass
-
-
-class WidgetAdmin(ApprovalAdminMixin, admin.ModelAdmin):
-    pass
-
-
-class TeamAdmin(ApprovalAdminMixin, admin.ModelAdmin):
-    pass
-
-
-class FakeForm:
-    def __init__(self, changed_data, cleaned_data):
-        self.changed_data = changed_data
-        self.cleaned_data = cleaned_data
 
 
 def media_files():
@@ -61,22 +35,6 @@ def status_choices(change_admin, request, change_request):
     form_class = change_admin.get_form(request, obj=change_request)
     form = form_class(instance=change_request)
     return {value for value, _ in form.fields["status"].choices}
-
-
-def request_as(user):
-    request = RequestFactory().get("/")
-    request.user = user
-    request.session = {}
-    request._messages = FallbackStorage(request)
-    return request
-
-
-def post_request(user, data=None):
-    request = RequestFactory().post("/", data or {})
-    request.user = user
-    request.session = {}
-    request._messages = FallbackStorage(request)
-    return request
 
 
 def pending_create(model, payload, requested_by):

@@ -9,17 +9,17 @@ from mixer.backend.django import mixer
 from django_approve.cons import ChangeTypeChoices
 from django_approve.models import ApprovalConfig, ChangeRequestField
 from django_approve.registry import ApprovalRegistry
-from tests.models import Sample, Team
-from tests.test_admin.helpers import (
+from tests.helpers import (
     NEW_AMOUNT,
     OLD_AMOUNT,
+    FakeForm,
     S,
     SampleAdmin,
     TeamAdmin,
-    FakeForm,
-    media_files,
     request_as,
 )
+from tests.models import Sample, Team
+from tests.test_admin.helpers import media_files
 
 
 @pytest.mark.django_db

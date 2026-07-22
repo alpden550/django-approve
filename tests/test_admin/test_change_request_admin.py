@@ -9,16 +9,9 @@ from django_approve.admin.change_request import ChangeRequestFieldAdmin
 from django_approve.cons import ChangeTypeChoices
 from django_approve.models import ChangeRequestField
 from django_approve.serializers import serialize_object
+from tests.helpers import FakeForm, S, SampleAdmin, request_as
 from tests.models import Sample, Widget
-from tests.test_admin.helpers import (
-    FakeForm,
-    S,
-    SampleAdmin,
-    pending_create,
-    request_as,
-    request_by,
-    status_choices,
-)
+from tests.test_admin.helpers import pending_create, request_by, status_choices
 
 
 @pytest.mark.django_db
