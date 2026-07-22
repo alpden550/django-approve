@@ -128,7 +128,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
     @staticmethod
     def _can_decide(obj: ChangeRequestField, user: AbstractBaseUser) -> bool:
         """A reviewer may decide an unclaimed request, or one they hold; superuser always may."""
-        if obj.assignee_id is None:
+        if obj.assignee_id is None:  # pyrefly: ignore [missing-attribute]
             return True
         return obj.assignee_id == user.pk or bool(user.is_superuser)  # pyrefly: ignore [missing-attribute]
 
@@ -202,18 +202,25 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
             self.message_user(request, "This request is claimed by another reviewer.", level=messages.ERROR)
             return
 
-        if obj.assignee_id is None:
+        if obj.assignee_id is None:  # pyrefly: ignore [missing-attribute]
             obj.assignee = request.user
 
         obj.approved_by = request.user
-        if obj.status == ApprovalStatusChoices.APPROVED:
-            try:
-                apply_change(change_request=obj, reviewer=request.user)  # pyrefly: ignore [bad-argument-type]
-            except (ConflictError, SelfApprovalError) as exc:
-                self.message_user(request, str(exc), level=messages.ERROR)
-                return
+        if not self._apply_if_approved(request, obj):
+            return
         super().save_model(request, obj, form, change)
         self._emit_status_change(obj)
+
+    def _apply_if_approved(self, request: HttpRequest, obj: ChangeRequestField) -> bool:
+        """Apply the change when the decision is `approved`; message and fail on conflict/self-approval."""
+        if obj.status != ApprovalStatusChoices.APPROVED:
+            return True
+        try:
+            apply_change(change_request=obj, reviewer=request.user)  # pyrefly: ignore [bad-argument-type]
+        except (ConflictError, SelfApprovalError) as exc:
+            self.message_user(request, str(exc), level=messages.ERROR)
+            return False
+        return True
 
     @staticmethod
     def _emit_status_change(change_request: ChangeRequestField) -> None:
