@@ -366,7 +366,7 @@ class ApprovalAdminMixin(_Base):
             return None
         return super().log_change(request, obj, message)
 
-    def construct_change_message(self, request, form, formsets, add):  # pyrefly: ignore [bad-override]
+    def construct_change_message(self, request, form, formsets, add=False):  # noqa: FBT002  # pyrefly: ignore [bad-override]
         # Django builds the change message from form.changed_data regardless of what was
         # actually persisted, so a diverted (reverted) field would otherwise show as changed.
         # Hide the diverted names for the duration of the call, then restore them.
