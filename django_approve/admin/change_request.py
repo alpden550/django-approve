@@ -32,6 +32,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         "target",
         "change_type",
         "status",
+        "assignee",
         "summary",
         "field_name",
         "old_value",
@@ -53,15 +54,25 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         "payload_hash",
         "requested_by",
         "approved_by",
+        "assignee",
     )
     actions = ("approve", "reject", "claim", "release")
-    list_select_related = ("content_type", "requested_by", "approved_by")
+    list_select_related = ("content_type", "requested_by", "approved_by", "assignee")
     change_form_template = "django_approve/changerequest_change_form.html"
 
     class Media:
         css = {"all": ("django_approve/change_request.css",)}  # noqa: RUF012
 
-    _META_FIELDS = ("content_type", "object_id", "target", "change_type", "requested_by", "approved_by", "created")
+    _META_FIELDS = (
+        "content_type",
+        "object_id",
+        "target",
+        "change_type",
+        "requested_by",
+        "assignee",
+        "approved_by",
+        "created",
+    )
     _PAYLOAD_CHANGE_TYPES = (ChangeTypeChoices.CREATE, ChangeTypeChoices.DELETE)
     _EMPTY_PAYLOAD_VALUES = (None, "", [], {})
 

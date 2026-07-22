@@ -169,6 +169,29 @@ class TestDecisionNoteForm:
 
 
 @pytest.mark.django_db
+class TestAssigneeVisibility:
+    def _admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    def test_assignee_is_a_list_column(self):
+        assert "assignee" in self._admin().list_display
+
+    def test_assignee_is_shown_on_the_form(self):
+        admin_obj = self._admin()
+        cr = request_by(mixer.blend("auth.User"))
+        fieldsets = admin_obj.get_fieldsets(request_as(mixer.blend("auth.User")), obj=cr)
+        fields = [name for _, section in fieldsets for name in section["fields"]]
+
+        assert "assignee" in fields
+
+    def test_assignee_is_readonly(self):
+        admin_obj = self._admin()
+        cr = request_by(mixer.blend("auth.User"))
+
+        assert "assignee" in admin_obj.get_readonly_fields(request_as(mixer.blend("auth.User")), obj=cr)
+
+
+@pytest.mark.django_db
 class TestBatchRejectPage:
     def _admin(self):
         return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
