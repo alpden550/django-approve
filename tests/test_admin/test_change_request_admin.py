@@ -1,0 +1,359 @@
+import pytest
+from django.contrib.admin.sites import AdminSite
+from django.contrib.auth.models import Group
+from django.contrib.contenttypes.models import ContentType
+from django.test import override_settings
+from mixer.backend.django import mixer
+
+from django_approve.admin.change_request import ChangeRequestFieldAdmin
+from django_approve.cons import ChangeTypeChoices
+from django_approve.models import ChangeRequestField
+from django_approve.serializers import serialize_object
+from tests.models import Sample, Widget
+from tests.test_admin.helpers import (
+    FakeForm,
+    S,
+    SampleAdmin,
+    pending_create,
+    request_as,
+    request_by,
+    status_choices,
+)
+
+
+@pytest.mark.django_db
+class TestChangeRequestFieldAdminStatusChoices:
+    @pytest.fixture
+    def change_admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    def test_author_sees_only_pending_and_cancelled(self, change_admin, maker):
+        change_request = request_by(maker)
+
+        choices = status_choices(change_admin, request_as(maker), change_request)
+
+        assert choices == {S.PENDING, S.CANCELLED}
+
+    def test_reviewer_sees_pending_approved_rejected(self, change_admin, maker):
+        change_request = request_by(maker)
+        checker = mixer.blend("auth.User")
+
+        choices = status_choices(change_admin, request_as(checker), change_request)
+
+        assert choices == {S.PENDING, S.APPROVED, S.REJECTED}
+
+    def test_deleted_is_never_offered(self, change_admin, maker):
+        change_request = request_by(maker)
+        checker = mixer.blend("auth.User")
+
+        author_choices = status_choices(change_admin, request_as(maker), change_request)
+        reviewer_choices = status_choices(change_admin, request_as(checker), change_request)
+
+        assert S.DELETED not in author_choices
+        assert S.DELETED not in reviewer_choices
+
+    @override_settings(APPROVE_REQUIRE_DIFFERENT_USER=False)
+    def test_author_can_self_approve_when_four_eyes_disabled(self, change_admin, maker):
+        change_request = request_by(maker)
+
+        choices = status_choices(change_admin, request_as(maker), change_request)
+        assert choices == {S.PENDING, S.APPROVED, S.CANCELLED}
+
+    def test_terminal_status_is_not_reopenable_by_reviewer(self, change_admin, maker):
+        change_request = request_by(maker)
+        change_request.status = S.REJECTED
+        change_request.save(update_fields=["status"])
+        checker = mixer.blend("auth.User")
+
+        choices = status_choices(change_admin, request_as(checker), change_request)
+
+        assert choices == {S.REJECTED}
+
+
+@pytest.mark.django_db
+class TestApprovalAdminMixinPendingRows:
+    @pytest.fixture
+    def sample_admin(self):
+        return SampleAdmin(Sample, AdminSite())
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User")
+
+    def test_pending_rows_resolves_fk_field(self, sample_admin, maker):
+        old_owner = mixer.blend("auth.User", username="old-owner")
+        new_owner = mixer.blend("auth.User", username="new-owner")
+        sample = mixer.blend(Sample, owner=old_owner)
+        mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="owner",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=old_owner.pk,
+            new_value=new_owner.pk,
+            status=S.PENDING,
+            requested_by=maker,
+        )
+
+        rows = sample_admin._pending_rows(sample)
+
+        assert len(rows) == 1
+        assert rows[0]["field_name"] == "owner"
+        assert rows[0]["old_value"] == str(old_owner)
+        assert rows[0]["new_value"] == str(new_owner)
+        assert rows[0]["status"] == "pending"
+
+    def test_pending_rows_resolves_m2m_field(self, sample_admin, maker):
+        group_a = mixer.blend(Group, name="alpha")
+        group_b = mixer.blend(Group, name="beta")
+        sample = mixer.blend(Sample)
+        mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="tags",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=[],
+            new_value=[group_a.pk, group_b.pk],
+            status=S.PENDING,
+            requested_by=maker,
+        )
+
+        rows = sample_admin._pending_rows(sample)
+
+        assert rows[0]["old_value"] == []
+        assert rows[0]["new_value"] == "alpha, beta"
+
+    def test_pending_rows_empty_when_no_pending(self, sample_admin, maker):
+        sample = mixer.blend(Sample)
+
+        assert sample_admin._pending_rows(sample) == []
+
+    def test_pending_rows_excludes_delete_requests(self, sample_admin, maker):
+        sample = mixer.blend(Sample)
+        mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="",
+            change_type=ChangeTypeChoices.DELETE,
+            old_value=None,
+            new_value=None,
+            payload=serialize_object(Sample, sample),
+            payload_hash=None,
+            status=S.PENDING,
+            requested_by=maker,
+            approved_by=None,
+        )
+
+        assert sample_admin._pending_rows(sample) == []
+
+
+@pytest.mark.django_db
+class TestChangeRequestFieldAdminQueryEfficiency:
+    @pytest.fixture
+    def change_admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    def test_changelist_queryset_does_not_n_plus_one_on_target(self, change_admin, django_assert_max_num_queries):
+        maker = mixer.blend("auth.User")
+        for _ in range(5):
+            request_by(maker)
+
+        request = request_as(maker)
+        with django_assert_max_num_queries(4):
+            for change_request in change_admin.get_queryset(request):
+                _ = change_request.target
+
+
+@pytest.mark.django_db
+class TestChangeRequestFieldAdminCreate:
+    @pytest.fixture
+    def change_admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    def test_approving_create_writes_object(self, change_admin):
+        maker = mixer.blend("auth.User")
+        checker = mixer.blend("auth.User")
+        cr = pending_create(Widget, {"name": "w", "quantity": 3}, requested_by=maker)
+        cr.status = S.APPROVED
+        form = FakeForm(changed_data=["status"], cleaned_data={})
+
+        change_admin.save_model(request_as(checker), cr, form, change=True)
+
+        cr.refresh_from_db()
+        assert cr.status == S.APPROVED
+        assert Widget.objects.filter(name="w", quantity=3).exists()
+        assert cr.object_id is not None
+
+    def test_self_approval_of_create_is_blocked(self, change_admin):
+        maker = mixer.blend("auth.User")
+        cr = pending_create(Widget, {"name": "w", "quantity": 3}, requested_by=maker)
+        cr.status = S.APPROVED
+        form = FakeForm(changed_data=["status"], cleaned_data={})
+        request = request_as(maker)
+
+        change_admin.save_model(request, cr, form, change=True)
+
+        assert not Widget.objects.exists()
+        cr.refresh_from_db()
+        assert cr.status == S.PENDING
+
+    def test_summary_renders_create_and_update(self, change_admin):
+        maker = mixer.blend("auth.User")
+        create_cr = pending_create(Widget, {"name": "w", "quantity": 3}, requested_by=maker)
+        update_cr = request_by(maker)
+
+        assert ContentType.objects.get_for_model(Widget).name in change_admin.summary(create_cr)
+        assert "amount" in change_admin.summary(update_cr)
+
+    def test_summary_survives_stale_content_type(self, change_admin):
+        stale = ContentType.objects.create(app_label="ghost", model="ghost")
+        cr = pending_create(Widget, {"name": "w"}, requested_by=mixer.blend("auth.User"))
+        ChangeRequestField.objects.filter(pk=cr.pk).update(content_type=stale)
+        cr.refresh_from_db()
+
+        assert "ghost" in change_admin.summary(cr)
+
+    def test_payload_fields_are_readonly(self, change_admin):
+        assert "payload" in change_admin.readonly_fields
+        assert "payload_hash" in change_admin.readonly_fields
+
+    def test_admin_loads_payload_stylesheet(self, change_admin):
+        assert "django_approve/change_request.css" in change_admin.Media.css["all"]
+
+    def test_payload_context_for_create(self, change_admin):
+        maker = mixer.blend("auth.User")
+        cr = pending_create(Widget, {"name": "w", "quantity": 3}, requested_by=maker)
+
+        ctx = change_admin._payload_context(cr)
+
+        assert ("name", "w") in ctx["payload_items"]
+        assert ctx["payload_model"] == ContentType.objects.get_for_model(Widget).name
+
+    def test_payload_context_hides_empty_fields(self, change_admin):
+        maker = mixer.blend("auth.User")
+        cr = pending_create(
+            Widget,
+            {"name": "w", "quantity": 0, "code": None, "owner": None, "price": None},
+            requested_by=maker,
+        )
+
+        items = dict(change_admin._payload_context(cr)["payload_items"])
+
+        assert items == {"name": "w", "quantity": 0}
+
+    def test_nonempty_payload_items_keeps_falsy_data_drops_empties(self, change_admin):
+        payload = {"a": None, "b": "", "c": [], "d": {}, "zero": 0, "flag": False, "text": "x"}
+
+        assert change_admin._nonempty_payload_items(payload) == [("zero", 0), ("flag", False), ("text", "x")]
+
+    def test_payload_summary_hides_empty_fields(self, change_admin):
+        maker = mixer.blend("auth.User")
+        cr = pending_create(Widget, {"name": "w", "quantity": 3, "code": None}, requested_by=maker)
+
+        summary = change_admin.summary(cr)
+
+        assert "code" not in summary
+        assert "name=w" in summary
+
+    def test_payload_context_empty_for_update(self, change_admin):
+        maker = mixer.blend("auth.User")
+        update_cr = request_by(maker)
+
+        assert change_admin._payload_context(update_cr) == {}
+
+    def test_update_fieldsets_move_diff_out_of_form(self, change_admin):
+        maker = mixer.blend("auth.User")
+        update_cr = request_by(maker)
+
+        fieldsets = change_admin.get_fieldsets(request_as(maker), update_cr)
+        all_fields = [name for _, opts in fieldsets for name in opts["fields"]]
+
+        assert "status" in all_fields
+        assert "old_value" not in all_fields
+        assert "new_value" not in all_fields
+        assert "payload" not in all_fields
+
+    def test_update_context_populated(self, change_admin):
+        update_cr = request_by(mixer.blend("auth.User"))
+
+        ctx = change_admin._update_context(update_cr)
+
+        assert ctx["update_field"] == "amount"
+        assert ctx["update_old"] == 1
+        assert ctx["update_new"] == 2
+
+    def test_update_context_empty_for_create(self, change_admin):
+        cr = pending_create(Widget, {"name": "w"}, requested_by=mixer.blend("auth.User"))
+
+        assert change_admin._update_context(cr) == {}
+
+    def test_payload_context_resolves_fk_and_m2m_to_labels(self, change_admin):
+        owner = mixer.blend("auth.User", username="alice")
+        group_a = mixer.blend(Group, name="alpha")
+        group_b = mixer.blend(Group, name="beta")
+        cr = pending_create(
+            Sample,
+            {"name": "s", "owner": owner.pk, "tags": [group_a.pk, group_b.pk]},
+            requested_by=mixer.blend("auth.User"),
+        )
+
+        items = dict(change_admin._payload_context(cr)["payload_items"])
+
+        assert items["owner"] == str(owner)
+        assert items["tags"] == "alpha, beta"
+
+    def test_summary_resolves_fk_in_payload(self, change_admin):
+        owner = mixer.blend("auth.User", username="alice")
+        cr = pending_create(Sample, {"name": "s", "owner": owner.pk}, requested_by=mixer.blend("auth.User"))
+
+        assert "alice" in change_admin.summary(cr)
+        assert str(owner.pk) not in change_admin.summary(cr)
+
+    def test_update_context_resolves_fk_field(self, change_admin):
+        old_owner = mixer.blend("auth.User", username="old-owner")
+        new_owner = mixer.blend("auth.User", username="new-owner")
+        sample = mixer.blend(Sample, owner=old_owner)
+        update_cr = mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="owner",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=old_owner.pk,
+            new_value=new_owner.pk,
+            status=S.PENDING,
+            requested_by=mixer.blend("auth.User"),
+        )
+
+        ctx = change_admin._update_context(update_cr)
+
+        assert ctx["update_old"] == str(old_owner)
+        assert ctx["update_new"] == str(new_owner)
+
+    def test_update_context_resolves_m2m_field(self, change_admin):
+        group_a = mixer.blend(Group, name="alpha")
+        group_b = mixer.blend(Group, name="beta")
+        sample = mixer.blend(Sample)
+        update_cr = mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Sample),
+            object_id=sample.pk,
+            field_name="tags",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=[],
+            new_value=[group_a.pk, group_b.pk],
+            status=S.PENDING,
+            requested_by=mixer.blend("auth.User"),
+        )
+
+        ctx = change_admin._update_context(update_cr)
+
+        assert ctx["update_old"] == []
+        assert ctx["update_new"] == "alpha, beta"
