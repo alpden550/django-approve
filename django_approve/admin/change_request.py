@@ -5,6 +5,7 @@ from django.contrib import admin, messages
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
 from django.db.models import Model, QuerySet
+from django.forms import ModelForm
 from django.http import HttpRequest
 from django.template.response import TemplateResponse
 from django.utils import timezone
@@ -180,15 +181,29 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
             def clean(self):
                 cleaned = super().clean() or {}
-                if cleaned.get("status") == ApprovalStatusChoices.REJECTED and not cleaned.get("decision_note"):
-                    self.add_error("decision_note", "A reason is required to reject.")
+                ChangeRequestFieldAdmin._require_note_on_reject(self, cleaned)
                 return cleaned
 
         return RestrictedStatusForm
 
+    @staticmethod
+    def _require_note_on_reject(form: ModelForm, cleaned: dict[str, Any]) -> None:
+        """Rejecting needs a reason; skipped when the note is frozen (terminal request)."""
+        if "decision_note" not in form.fields:
+            return
+        if cleaned.get("status") == ApprovalStatusChoices.REJECTED and not cleaned.get("decision_note"):
+            form.add_error("decision_note", "A reason is required to reject.")
+
+    @staticmethod
+    def _stored_status(obj: ChangeRequestField) -> str | None:
+        """Status as persisted, ignoring what a bound form already wrote onto the instance."""
+        if obj.pk is None:
+            return None
+        return ChangeRequestField.objects.filter(pk=obj.pk).values_list("status", flat=True).first()
+
     def get_readonly_fields(self, request, obj=None):
         base = super().get_readonly_fields(request, obj)
-        if obj is not None and obj.status != ApprovalStatusChoices.PENDING:
+        if obj is not None and self._stored_status(obj) not in (None, ApprovalStatusChoices.PENDING):
             return (*base, "decision_note")
         return base
 

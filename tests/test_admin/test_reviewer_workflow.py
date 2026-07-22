@@ -145,6 +145,28 @@ class TestDecisionNoteForm:
         cr.save(update_fields=["status"])
         assert "decision_note" in admin_obj.get_readonly_fields(request_as(reviewer), obj=cr)
 
+    def test_decision_note_editable_while_stored_status_is_pending(self):
+        """A failed POST leaves `rejected` on the in-memory instance; the note must stay writable."""
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        cr.status = S.REJECTED
+
+        assert "decision_note" not in admin_obj.get_readonly_fields(request_as(reviewer), obj=cr)
+
+    def test_terminal_form_validates_without_the_frozen_note(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        cr.status = S.REJECTED
+        cr.save(update_fields=["status"])
+        form_class = admin_obj.get_form(request_as(reviewer), obj=cr)
+
+        form = form_class(data={"status": S.REJECTED.value}, instance=cr)
+
+        assert "decision_note" not in form.fields
+        assert form.is_valid(), form.errors
+
 
 @pytest.mark.django_db
 class TestBatchRejectPage:
