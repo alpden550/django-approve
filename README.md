@@ -324,6 +324,38 @@ def on_rejected(sender, change_request, **kwargs):
 Connect receivers from your app's `AppConfig.ready()` (or any module imported at
 startup) so they are registered before the admin runs.
 
+### Notification helpers
+
+The package never sends anything itself; it ships the primitives and you pick the
+channel. `reviewer_recipients()` returns the active members of the reviewers
+group as users (not emails), and `describe_change()` renders a request as one
+human-readable line:
+
+```python
+from django.core.mail import send_mail
+from django.dispatch import receiver
+
+from django_approve import describe_change, reviewer_recipients
+from django_approve.signals import request_created
+
+
+@receiver(request_created)
+def notify_reviewers(sender, change_request, **kwargs):
+    recipients = reviewer_recipients(exclude=change_request.requested_by)
+    emails = [user.email for user in recipients if user.email]
+    if emails:
+        send_mail(
+            subject="Change awaiting review",
+            message=describe_change(change_request),
+            from_email=None,
+            recipient_list=emails,
+        )
+```
+
+`exclude` takes a user or an iterable of users — dropping the requester is the
+caller's policy, not a built-in rule. For a single value, `resolve_display_value`
+(also exported from the package root) turns a stored FK/M2M pk into its label.
+
 ## Supported field types
 
 Any concrete, editable field is supported, with four serialization paths:
