@@ -209,9 +209,10 @@ nothing is applied.
 - `decision_note` — a reason. Required to reject (the batch **Reject selected**
   action asks for one reason for the whole selection), optional on approve,
   readonly once the request is terminal. Checked in the form only, not in the DB.
-- `assignee` — an exclusive claim. Deciding an unclaimed request claims it; after
-  that only the assignee or a superuser may decide it. The **Claim selected** /
-  **Release selected** actions set and drop the claim by hand.
+- `assignee` — an exclusive claim, shown as a column in the changelist. Deciding
+  an unclaimed request claims it; after that only the assignee or a superuser may
+  decide it. The **Claim selected** / **Release selected** actions set and drop
+  the claim by hand.
 
 ## Settings
 
