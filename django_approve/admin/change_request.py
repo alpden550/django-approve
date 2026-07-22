@@ -69,12 +69,12 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
     def get_fieldsets(self, request, obj=None):
         if obj is not None and obj.change_type in self._PAYLOAD_CHANGE_TYPES:
             return (
-                (None, {"fields": ("status",)}),
+                (None, {"fields": ("status", "decision_note")}),
                 ("Request", {"fields": self._META_FIELDS}),
                 ("Raw payload", {"classes": ("collapse",), "fields": ("payload", "payload_hash")}),
             )
         return (
-            (None, {"fields": ("status",)}),
+            (None, {"fields": ("status", "decision_note")}),
             ("Request", {"fields": self._META_FIELDS}),
         )
 
@@ -191,7 +191,19 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
                 super().__init__(*args, **inner_kwargs)
                 self.fields["status"].choices = allowed  # pyrefly: ignore [missing-attribute]
 
+            def clean(self):
+                cleaned = super().clean() or {}
+                if cleaned.get("status") == ApprovalStatusChoices.REJECTED and not cleaned.get("decision_note"):
+                    self.add_error("decision_note", "A reason is required to reject.")
+                return cleaned
+
         return RestrictedStatusForm
+
+    def get_readonly_fields(self, request, obj=None):
+        base = super().get_readonly_fields(request, obj)
+        if obj is not None and obj.status != ApprovalStatusChoices.PENDING:
+            return (*base, "decision_note")
+        return base
 
     def save_model(self, request, obj, form, change) -> None:
         if "status" not in form.changed_data:

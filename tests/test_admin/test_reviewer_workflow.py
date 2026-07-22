@@ -4,7 +4,7 @@ from mixer.backend.django import mixer
 
 from django_approve.admin.change_request import ChangeRequestFieldAdmin
 from django_approve.models import ChangeRequestField
-from tests.helpers import FakeForm, S, post_request
+from tests.helpers import FakeForm, S, post_request, request_as
 from tests.test_admin.helpers import request_by
 
 
@@ -105,3 +105,42 @@ class TestClaimRelease:
         admin_obj.release(request, ChangeRequestField.objects.filter(pk=cr.pk))
         cr.refresh_from_db()
         assert cr.assignee_id == a.pk  # only assignee or superuser may release
+
+
+@pytest.mark.django_db
+class TestDecisionNoteForm:
+    def _admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    def test_reject_without_note_is_invalid(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        form_class = admin_obj.get_form(request_as(reviewer), obj=cr)
+        form = form_class(data={"status": S.REJECTED.value, "decision_note": ""}, instance=cr)
+        assert not form.is_valid()
+        assert "decision_note" in form.errors
+
+    def test_reject_with_note_is_valid(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        form_class = admin_obj.get_form(request_as(reviewer), obj=cr)
+        form = form_class(data={"status": S.REJECTED.value, "decision_note": "wrong quarter"}, instance=cr)
+        assert form.is_valid(), form.errors
+
+    def test_approve_without_note_is_valid(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        form_class = admin_obj.get_form(request_as(reviewer), obj=cr)
+        form = form_class(data={"status": S.APPROVED.value, "decision_note": ""}, instance=cr)
+        assert form.is_valid(), form.errors
+
+    def test_decision_note_readonly_on_terminal(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        cr.status = S.REJECTED
+        cr.save(update_fields=["status"])
+        assert "decision_note" in admin_obj.get_readonly_fields(request_as(reviewer), obj=cr)
