@@ -3,16 +3,7 @@ from django.db import models
 
 from django_approve.exceptions import AlreadyRegisteredError
 from django_approve.registry import ApprovalRegistry, register
-
-
-class Alpha(models.Model):
-    class Meta:
-        abstract = True
-
-
-class Beta(models.Model):
-    class Meta:
-        abstract = True
+from tests.test_registry.helpers import Alpha, Beta
 
 
 def test_register_defaults_to_all_fields():

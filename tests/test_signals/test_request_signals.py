@@ -9,7 +9,14 @@ from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.models import ApprovalConfig, ChangeRequestField
 from django_approve.registry import ApprovalRegistry
 from django_approve.serializers import compute_payload_hash, serialize_object
-from tests.helpers import NEW_AMOUNT, OLD_AMOUNT, FakeForm, SampleAdmin, post_request, request_as
+from tests.helpers import (
+    NEW_AMOUNT,
+    OLD_AMOUNT,
+    FakeForm,
+    SampleAdmin,
+    post_request,
+    request_as,
+)
 from tests.models import Sample, Widget
 
 

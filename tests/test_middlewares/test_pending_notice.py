@@ -1,0 +1,58 @@
+import pytest
+from mixer.backend.django import mixer
+
+from django_approve.middlewares import PendingApprovalsNoticeMiddleware
+from tests.test_middlewares.helpers import approver, pending_request, request_to
+
+
+@pytest.mark.django_db
+class TestPendingApprovalsNoticeMiddleware:
+    @pytest.fixture
+    def middleware(self):
+        return PendingApprovalsNoticeMiddleware(get_response=lambda request: "response")
+
+    def test_notifies_approver_of_pending_requests_on_admin_index(self, middleware):
+        reviewer = approver()
+        pending_request()
+        request = request_to("/admin/", reviewer)
+
+        middleware(request)
+
+        messages = list(request._messages)
+        assert len(messages) == 1
+        assert "1 change request" in str(messages[0])
+
+    def test_no_notice_without_pending_requests(self, middleware):
+        reviewer = approver()
+        request = request_to("/admin/", reviewer)
+
+        middleware(request)
+
+        assert not list(request._messages)
+
+    def test_no_notice_for_non_approver(self, middleware):
+        user = mixer.blend("auth.User", is_active=True)
+        pending_request()
+        request = request_to("/admin/", user)
+
+        middleware(request)
+
+        assert not list(request._messages)
+
+    def test_no_notice_outside_admin_index(self, middleware):
+        reviewer = approver()
+        pending_request()
+        request = request_to("/admin/login/", reviewer)
+
+        middleware(request)
+
+        assert not list(request._messages)
+
+    def test_no_notice_for_inactive_approver(self, middleware):
+        reviewer = approver(is_active=False)
+        pending_request()
+        request = request_to("/admin/", reviewer)
+
+        middleware(request)
+
+        assert not list(request._messages)
