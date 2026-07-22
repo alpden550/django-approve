@@ -14,7 +14,7 @@ from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.exceptions import ConflictError, SelfApprovalError
 from django_approve.models.change_request import ChangeRequestField
-from django_approve.serializers import resolve_display_value
+from django_approve.serializers import describe_change, resolve_display_value
 from django_approve.services import apply_change
 from django_approve.signals import (
     emit_on_commit,
@@ -159,26 +159,12 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
     _SUMMARY_MAX_LEN = 80
 
-    def _payload_summary(self, obj: ChangeRequestField, sign: str) -> str:
-        model_cls = self._target_model(obj)
-        model = obj.content_type.name if obj.content_type else "?"
-        items = ", ".join(
-            f"{name}={resolve_display_value(model_cls, name, value)}"
-            for name, value in self._nonempty_payload_items(obj.payload)
-        )
-        text = f"{sign} {model} ({items})"
-        return text if len(text) <= self._SUMMARY_MAX_LEN else f"{text[: self._SUMMARY_MAX_LEN - 3]}…"
-
     @admin.display(description="Summary")
     def summary(self, obj: ChangeRequestField) -> str:
-        if obj.change_type == ChangeTypeChoices.CREATE:
-            return self._payload_summary(obj, "+")
-        if obj.change_type == ChangeTypeChoices.DELETE:
-            return self._payload_summary(obj, "−")  # noqa: RUF001
-        model_cls = self._target_model(obj)
-        old = resolve_display_value(model_cls, obj.field_name, obj.old_value)
-        new = resolve_display_value(model_cls, obj.field_name, obj.new_value)
-        return f"{obj.field_name}: {old} → {new}"
+        text = describe_change(obj)
+        if len(text) <= self._SUMMARY_MAX_LEN:
+            return text
+        return f"{text[: self._SUMMARY_MAX_LEN - 3]}…"
 
     def get_form(self, request, obj=None, change=False, **kwargs):  # noqa: FBT002
         form_class = super().get_form(request, obj, change=change, **kwargs)
