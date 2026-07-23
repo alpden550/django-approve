@@ -1,4 +1,5 @@
 import pytest
+from django.contrib import admin
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
@@ -12,6 +13,18 @@ from django_approve.serializers import serialize_object
 from tests.helpers import FakeForm, S, SampleAdmin, request_as
 from tests.models import Sample, Widget
 from tests.test_admin.helpers import pending_create, request_by, status_choices
+
+
+class TestChangeRequestFieldAdminFilters:
+    @pytest.fixture
+    def change_admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    def test_created_is_filterable_by_date(self, change_admin):
+        assert ("created", admin.DateFieldListFilter) in change_admin.list_filter
+
+    def test_configuration_passes_admin_checks(self, change_admin):
+        assert change_admin.check() == []
 
 
 @pytest.mark.django_db

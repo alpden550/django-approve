@@ -43,7 +43,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         "requested_by",
         "approved_by",
     )
-    list_filter = ("status", "change_type", TargetModelFilter)
+    list_filter = ("status", "change_type", TargetModelFilter, ("created", admin.DateFieldListFilter))
     readonly_fields = (
         "created",
         "content_type",
