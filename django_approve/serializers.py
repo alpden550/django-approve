@@ -136,7 +136,8 @@ def resolve_display_value(model: type[Model] | None, field_name: str, raw: Any) 
 _EMPTY_DISPLAY_VALUES = (None, "", [], {})
 
 
-def _nonempty_items(payload: dict[str, Any] | None) -> list[tuple[str, Any]]:
+def nonempty_items(payload: dict[str, Any] | None) -> list[tuple[str, Any]]:
+    """Payload entries worth showing: drops unset values but keeps falsy data such as `0` or `False`."""
     return [(name, value) for name, value in (payload or {}).items() if value not in _EMPTY_DISPLAY_VALUES]
 
 
@@ -144,7 +145,7 @@ def _describe_payload(change_request: "ChangeRequestField", model_cls: type[Mode
     model = change_request.content_type.name if change_request.content_type else "object"
     items = ", ".join(
         f"{name}={resolve_display_value(model_cls, name, value)}"
-        for name, value in _nonempty_items(change_request.payload)
+        for name, value in nonempty_items(change_request.payload)
     )
     return f"{sign} {model} ({items})"
 
@@ -155,8 +156,7 @@ def describe_change(change_request: "ChangeRequestField") -> str:
     Creates read `+ {model} ({items})`, deletions `− {model} ({items})` and
     updates `{field}: {old} → {new}`, with FK/M2M values resolved to labels.
     """  # noqa: RUF002
-    content_type = change_request.content_type
-    model_cls = content_type.model_class() if content_type else None
+    model_cls = change_request.target_model
 
     if change_request.change_type == ChangeTypeChoices.CREATE:
         return _describe_payload(change_request, model_cls, "+")

@@ -4,8 +4,18 @@ from mixer.backend.django import mixer
 
 from django_approve.cons import ChangeTypeChoices
 from django_approve.models import ChangeRequestField
-from django_approve.serializers import describe_change
+from django_approve.serializers import describe_change, nonempty_items
 from tests.models import Sample
+
+
+class TestNonemptyItems:
+    def test_keeps_falsy_data_and_drops_empties(self):
+        payload = {"a": None, "b": "", "c": [], "d": {}, "zero": 0, "flag": False, "text": "x"}
+
+        assert nonempty_items(payload) == [("zero", 0), ("flag", False), ("text", "x")]
+
+    def test_missing_payload_is_empty(self):
+        assert nonempty_items(None) == []
 
 
 @pytest.mark.django_db
