@@ -199,6 +199,9 @@ choices:
 - a **reviewer** can `approve` / `reject`, but not `cancel` someone else's
   request.
 
+Once a request leaves `pending` it is history: the change form is fully readonly,
+`status` included, so a decision cannot be reopened or rewritten from the admin.
+
 If the target's current value no longer matches the recorded `old_value` at
 approval time (someone else changed it in the meantime), approval fails with a
 `ConflictError` shown as an admin message — the request stays `pending` and
@@ -207,12 +210,15 @@ nothing is applied.
 ### Reviewer decisions
 
 - `decision_note` — a reason. Required to reject (the batch **Reject selected**
-  action asks for one reason for the whole selection), optional on approve,
-  readonly once the request is terminal. Checked in the form only, not in the DB.
+  action asks for one reason for the whole selection), optional on approve.
+  Checked in the form only, not in the DB.
 - `assignee` — an exclusive claim, shown as a column in the changelist. Deciding
-  an unclaimed request claims it; after that only the assignee or a superuser may
-  decide it. The **Claim selected** / **Release selected** actions set and drop
-  the claim by hand.
+  an unclaimed request claims it, in the change form and in the bulk actions
+  alike; after that only the assignee or a superuser may decide it. **Approve
+  selected** / **Reject selected** skip requests claimed by someone else and
+  report how many were skipped. The **Claim selected** / **Release selected**
+  actions set and drop the claim by hand; **Release selected** only drops your
+  own claims unless you are a superuser.
 
 ## Settings
 
