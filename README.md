@@ -75,7 +75,7 @@ only when at least one `pending` request exists.
 ### 1. Register a model
 
 ```python
-from django_approve.registry import register
+from django_approve import register
 
 @register
 class Employee(models.Model):
@@ -147,6 +147,40 @@ directly:
 > outside the admin, call `apply_field` yourself or add your own guard — there
 > is no model-level enforcement.
 
+### 4. Custom `save_model` / `delete_model`
+
+The mixin works through `save_model` and `delete_model`. If your `ModelAdmin`
+overrides one of them without calling `super()`, the flow is off: the write goes
+straight to the database and no change request is created.
+
+To let some users write directly (and everyone else go through approval), call
+`super()` for those who must file a request and `admin.ModelAdmin` for those who
+may bypass it:
+
+```python
+def must_request(user) -> bool:
+    return not user.groups.filter(name="Release managers").exists()
+
+
+class EmployeeAdmin(ApprovalAdminMixin, admin.ModelAdmin):
+    def save_model(self, request, obj, form, change):
+        if must_request(request.user):
+            super().save_model(request, obj, form, change)
+        else:
+            admin.ModelAdmin.save_model(self, request, obj, form, change)
+
+    def delete_model(self, request, obj):
+        if must_request(request.user):
+            super().delete_model(request, obj)
+        else:
+            admin.ModelAdmin.delete_model(self, request, obj)
+```
+
+`admin.ModelAdmin.save_model(self, ...)` is called explicitly to step over the
+mixin and do a plain write. Note that this only skips the diversion — locked
+fields still come from `get_readonly_fields`, override it too if such a user
+should be able to edit a field with a pending request.
+
 ## Statuses
 
 | Status      | Meaning                                                                                                       |
@@ -165,10 +199,26 @@ choices:
 - a **reviewer** can `approve` / `reject`, but not `cancel` someone else's
   request.
 
+Once a request leaves `pending` it is history: the change form is fully readonly,
+`status` included, so a decision cannot be reopened or rewritten from the admin.
+
 If the target's current value no longer matches the recorded `old_value` at
 approval time (someone else changed it in the meantime), approval fails with a
 `ConflictError` shown as an admin message — the request stays `pending` and
 nothing is applied.
+
+### Reviewer decisions
+
+- `decision_note` — a reason. Required to reject (the batch **Reject selected**
+  action asks for one reason for the whole selection), optional on approve.
+  Checked in the form only, not in the DB.
+- `assignee` — an exclusive claim, shown as a column in the changelist. Deciding
+  an unclaimed request claims it, in the change form and in the bulk actions
+  alike; after that only the assignee or a superuser may decide it. **Approve
+  selected** / **Reject selected** skip requests claimed by someone else and
+  report how many were skipped. The **Claim selected** / **Release selected**
+  actions set and drop the claim by hand; **Release selected** only drops your
+  own claims unless you are a superuser.
 
 ## Settings
 
@@ -280,6 +330,38 @@ def on_rejected(sender, change_request, **kwargs):
 
 Connect receivers from your app's `AppConfig.ready()` (or any module imported at
 startup) so they are registered before the admin runs.
+
+### Notification helpers
+
+The package never sends anything itself; it ships the primitives and you pick the
+channel. `reviewer_recipients()` returns the active members of the reviewers
+group as users (not emails), and `describe_change()` renders a request as one
+human-readable line:
+
+```python
+from django.core.mail import send_mail
+from django.dispatch import receiver
+
+from django_approve import describe_change, reviewer_recipients
+from django_approve.signals import request_created
+
+
+@receiver(request_created)
+def notify_reviewers(sender, change_request, **kwargs):
+    recipients = reviewer_recipients(exclude=change_request.requested_by)
+    emails = [user.email for user in recipients if user.email]
+    if emails:
+        send_mail(
+            subject="Change awaiting review",
+            message=describe_change(change_request),
+            from_email=None,
+            recipient_list=emails,
+        )
+```
+
+`exclude` takes a user or an iterable of users — dropping the requester is the
+caller's policy, not a built-in rule. For a single value, `resolve_display_value`
+(also exported from the package root) turns a stored FK/M2M pk into its label.
 
 ## Supported field types
 

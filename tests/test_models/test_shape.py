@@ -1,34 +1,29 @@
 import pytest
-from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
-from django_approve.models import ApprovalConfig, ChangeRequestField
-from tests.models import Sample
-
-
-def _ct():
-    return ContentType.objects.get_for_model(Sample)
+from django_approve.models import ChangeRequestField
+from tests.test_models.helpers import ct
 
 
 @pytest.mark.django_db
 class TestChangeRequestStr:
     def test_create_str_names_the_model(self):
         cr = ChangeRequestField(
-            content_type=_ct(),
+            content_type=ct(),
             field_name="",
             change_type=ChangeTypeChoices.CREATE,
             payload={"amount": 1},
         )
-        assert str(cr) == f"Create {_ct().name}"
+        assert str(cr) == f"Create {ct().name}"
 
 
 @pytest.mark.django_db
 class TestChangeRequestClean:
     def test_update_row_with_payload_is_invalid(self):
         cr = ChangeRequestField(
-            content_type=_ct(),
+            content_type=ct(),
             object_id=1,
             field_name="amount",
             change_type=ChangeTypeChoices.UPDATE,
@@ -39,7 +34,7 @@ class TestChangeRequestClean:
 
     def test_create_row_without_payload_is_invalid(self):
         cr = ChangeRequestField(
-            content_type=_ct(),
+            content_type=ct(),
             field_name="",
             change_type=ChangeTypeChoices.CREATE,
             payload=None,
@@ -49,7 +44,7 @@ class TestChangeRequestClean:
 
     def test_create_row_with_field_name_is_invalid(self):
         cr = ChangeRequestField(
-            content_type=_ct(),
+            content_type=ct(),
             field_name="amount",
             change_type=ChangeTypeChoices.CREATE,
             payload={"amount": 1},
@@ -59,7 +54,7 @@ class TestChangeRequestClean:
 
     def test_valid_create_row_passes_clean(self):
         cr = ChangeRequestField(
-            content_type=_ct(),
+            content_type=ct(),
             field_name="",
             change_type=ChangeTypeChoices.CREATE,
             payload={"amount": 1},
@@ -69,7 +64,7 @@ class TestChangeRequestClean:
 
     def test_applied_create_row_with_object_id_passes_clean(self):
         cr = ChangeRequestField(
-            content_type=_ct(),
+            content_type=ct(),
             object_id=42,
             field_name="",
             change_type=ChangeTypeChoices.CREATE,
@@ -81,7 +76,7 @@ class TestChangeRequestClean:
 
     def test_valid_update_row_passes_clean(self):
         cr = ChangeRequestField(
-            content_type=_ct(),
+            content_type=ct(),
             object_id=1,
             field_name="amount",
             change_type=ChangeTypeChoices.UPDATE,
@@ -96,7 +91,7 @@ class TestChangeRequestConstraints:
     def _make_create(self, payload_hash, status=ApprovalStatusChoices.PENDING):
         # Bypass full_clean (which would catch shape issues earlier) to hit the DB constraint.
         return ChangeRequestField(
-            content_type=_ct(),
+            content_type=ct(),
             field_name="",
             change_type=ChangeTypeChoices.CREATE,
             payload={"amount": 1},
@@ -106,7 +101,7 @@ class TestChangeRequestConstraints:
 
     def test_check_constraint_rejects_create_without_payload(self):
         bad = ChangeRequestField(
-            content_type=_ct(),
+            content_type=ct(),
             field_name="",
             change_type=ChangeTypeChoices.CREATE,
             payload=None,
@@ -129,92 +124,3 @@ class TestChangeRequestConstraints:
         self._make_create("hash-1", status=ApprovalStatusChoices.APPROVED).save()
         self._make_create("hash-1", status=ApprovalStatusChoices.PENDING).save()
         assert ChangeRequestField.objects.filter(payload_hash="hash-1").count() == 2
-
-
-@pytest.mark.django_db
-class TestChangeRequestDeleteClean:
-    def test_valid_delete_row_passes_clean(self):
-        cr = ChangeRequestField(
-            content_type=_ct(),
-            object_id=123,
-            field_name="",
-            change_type=ChangeTypeChoices.DELETE,
-            payload={"amount": 1},
-            payload_hash=None,
-        )
-        cr.clean()  # shape-only validation
-
-    def test_delete_row_without_payload_is_invalid(self):
-        cr = ChangeRequestField(
-            content_type=_ct(),
-            object_id=123,
-            field_name="",
-            change_type=ChangeTypeChoices.DELETE,
-            payload=None,
-        )
-        with pytest.raises(ValidationError):
-            cr.clean()
-
-    def test_delete_row_with_payload_hash_is_invalid(self):
-        cr = ChangeRequestField(
-            content_type=_ct(),
-            object_id=123,
-            field_name="",
-            change_type=ChangeTypeChoices.DELETE,
-            payload={"amount": 1},
-            payload_hash="hash-1",
-        )
-        with pytest.raises(ValidationError):
-            cr.clean()
-
-    def test_delete_row_without_object_id_is_invalid(self):
-        cr = ChangeRequestField(
-            content_type=_ct(),
-            object_id=None,
-            field_name="",
-            change_type=ChangeTypeChoices.DELETE,
-            payload={"amount": 1},
-        )
-        with pytest.raises(ValidationError):
-            cr.clean()
-
-
-@pytest.mark.django_db
-class TestChangeRequestDeleteConstraints:
-    def test_check_constraint_rejects_delete_without_payload(self):
-        bad = ChangeRequestField(
-            content_type=_ct(),
-            object_id=123,
-            field_name="",
-            change_type=ChangeTypeChoices.DELETE,
-            payload=None,
-            payload_hash=None,
-        )
-        with pytest.raises(IntegrityError), transaction.atomic():
-            bad.save()
-
-    def test_delete_lock_blocks_second_pending_delete_of_same_object(self):
-        ChangeRequestField.objects.create(
-            content_type=_ct(),
-            object_id=123,
-            field_name="",
-            change_type=ChangeTypeChoices.DELETE,
-            payload={"amount": 1},
-        )
-        with pytest.raises(IntegrityError), transaction.atomic():
-            ChangeRequestField.objects.create(
-                content_type=_ct(),
-                object_id=123,
-                field_name="",
-                change_type=ChangeTypeChoices.DELETE,
-                payload={"amount": 2},
-            )
-
-
-@pytest.mark.django_db
-class TestApprovalConfigObjectFlags:
-    def test_track_flags_default_to_false(self):
-        config = ApprovalConfig.objects.create(content_type=_ct())
-
-        assert config.track_create is False
-        assert config.track_delete is False

@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AbstractBaseUser
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -40,6 +41,14 @@ class ChangeRequestField(models.Model):
         blank=True,
         related_name="approved_change_fields",
     )
+    assignee = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_change_fields",
+    )
+    decision_note = models.TextField(blank=True, default="")
 
     class Meta:
         verbose_name = "change request field"
@@ -95,6 +104,30 @@ class ChangeRequestField(models.Model):
             model = self.content_type.name if self.content_type else "object"
             return f"Delete {model}"
         return f"{self.target} {self.field_name}"
+
+    @property
+    def target_model(self) -> type[models.Model] | None:
+        return self.content_type.model_class() if self.content_type else None
+
+    @property
+    def is_pending(self) -> bool:
+        return self.status == ApprovalStatusChoices.PENDING
+
+    @property
+    def status_label(self) -> str:
+        return ApprovalStatusChoices(self.status).label
+
+    def can_be_decided_by(self, user: AbstractBaseUser) -> bool:
+        """A reviewer may decide an unclaimed request, or one they hold; superuser always may."""
+        if self.assignee_id is None:  # pyrefly: ignore [missing-attribute]
+            return True
+        return self.assignee_id == user.pk or bool(user.is_superuser)  # pyrefly: ignore [missing-attribute]
+
+    def stored_status(self) -> str | None:
+        """Status as persisted, ignoring what a bound form already wrote onto the instance."""
+        if self.pk is None:
+            return None
+        return ChangeRequestField.objects.filter(pk=self.pk).values_list("status", flat=True).first()
 
     def clean(self) -> None:
         super().clean()

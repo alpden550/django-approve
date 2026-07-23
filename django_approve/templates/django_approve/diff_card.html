@@ -1,5 +1,9 @@
-<div class="module dja-payload dja-payload--update">
-  <h2 class="dja-payload__title">Field change — will be applied when approved</h2>
+<div class="module dja-payload {% if is_pending %}dja-payload--update{% else %}dja-payload--resolved{% endif %}">
+  {% if is_pending %}
+    <h2 class="dja-payload__title">Field change — will be applied when approved</h2>
+  {% else %}
+    <h2 class="dja-payload__title">Field change — {{ status_label|lower }}</h2>
+  {% endif %}
   <table>
     <thead>
       <tr>

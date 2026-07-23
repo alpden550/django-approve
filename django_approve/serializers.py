@@ -1,15 +1,19 @@
 import hashlib
 import json
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import FieldDoesNotExist
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Field, Model
 from django.db.models.fields.files import FileField
 
+from django_approve.cons import ChangeTypeChoices
 from django_approve.fields import get_m2m_fields, get_scalar_fields
 from django_approve.files import stage_file_value
+
+if TYPE_CHECKING:
+    from django_approve.models import ChangeRequestField
 
 
 def serialize_value(model: type[Model], field_name: str, value: Any) -> Any:
@@ -127,3 +131,38 @@ def resolve_display_value(model: type[Model] | None, field_name: str, raw: Any) 
     if field.many_to_many:
         return _resolve_m2m_display(field.related_model, raw)
     return _resolve_fk_display(field.related_model, raw)
+
+
+_EMPTY_DISPLAY_VALUES = (None, "", [], {})
+
+
+def nonempty_items(payload: dict[str, Any] | None) -> list[tuple[str, Any]]:
+    """Payload entries worth showing: drops unset values but keeps falsy data such as `0` or `False`."""
+    return [(name, value) for name, value in (payload or {}).items() if value not in _EMPTY_DISPLAY_VALUES]
+
+
+def _describe_payload(change_request: "ChangeRequestField", model_cls: type[Model] | None, sign: str) -> str:
+    model = change_request.content_type.name if change_request.content_type else "object"
+    items = ", ".join(
+        f"{name}={resolve_display_value(model_cls, name, value)}"
+        for name, value in nonempty_items(change_request.payload)
+    )
+    return f"{sign} {model} ({items})"
+
+
+def describe_change(change_request: "ChangeRequestField") -> str:
+    """Human-readable one-line summary of a change request, untruncated.
+
+    Creates read `+ {model} ({items})`, deletions `− {model} ({items})` and
+    updates `{field}: {old} → {new}`, with FK/M2M values resolved to labels.
+    """  # noqa: RUF002
+    model_cls = change_request.target_model
+
+    if change_request.change_type == ChangeTypeChoices.CREATE:
+        return _describe_payload(change_request, model_cls, "+")
+    if change_request.change_type == ChangeTypeChoices.DELETE:
+        return _describe_payload(change_request, model_cls, "−")  # noqa: RUF001
+
+    old = resolve_display_value(model_cls, change_request.field_name, change_request.old_value)
+    new = resolve_display_value(model_cls, change_request.field_name, change_request.new_value)
+    return f"{change_request.field_name}: {old} → {new}"
