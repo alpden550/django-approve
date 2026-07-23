@@ -42,6 +42,45 @@ class TestAssigneeLock:
         cr.refresh_from_db()
         assert cr.assignee_id == reviewer.pk
 
+    def test_author_can_withdraw_a_request_claimed_by_a_reviewer(self):
+        admin_obj = self._admin()
+        author, reviewer = mixer.blend("auth.User"), mixer.blend("auth.User")
+        cr = request_by(author)
+        cr.assignee = reviewer
+        cr.save(update_fields=["assignee"])
+
+        cr.status = S.CANCELLED
+        admin_obj.save_model(post_request(author), cr, FakeForm(["status"], {}), change=True)
+
+        cr.refresh_from_db()
+        assert cr.status == S.CANCELLED
+        assert cr.assignee_id == reviewer.pk
+
+    def test_withdrawal_does_not_claim_the_request(self):
+        admin_obj = self._admin()
+        author = mixer.blend("auth.User")
+        cr = request_by(author)
+
+        cr.status = S.CANCELLED
+        admin_obj.save_model(post_request(author), cr, FakeForm(["status"], {}), change=True)
+
+        cr.refresh_from_db()
+        assert cr.assignee_id is None
+
+    def test_locked_out_reviewer_cannot_edit_the_decision_note(self):
+        admin_obj = self._admin()
+        holder, other = mixer.blend("auth.User"), mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        cr.assignee = holder
+        cr.decision_note = "held by the assignee"
+        cr.save(update_fields=["assignee", "decision_note"])
+
+        cr.decision_note = "written by a stranger"
+        admin_obj.save_model(post_request(other), cr, FakeForm(["decision_note"], {}), change=True)
+
+        cr.refresh_from_db()
+        assert cr.decision_note == "held by the assignee"
+
     def test_locked_out_reviewer_cannot_decide(self):
         admin_obj = self._admin()
         a, b = mixer.blend("auth.User"), mixer.blend("auth.User")
@@ -312,6 +351,29 @@ class TestBatchRejectPage:
         cr.refresh_from_db()
         assert cr.status == S.PENDING
         assert cr.decision_note == ""
+
+    def test_confirm_reports_how_many_were_skipped(self):
+        admin_obj = self._admin()
+        holder, other = mixer.blend("auth.User"), mixer.blend("auth.User")
+        claimed = request_by(mixer.blend("auth.User"))
+        claimed.assignee = holder
+        claimed.save(update_fields=["assignee"])
+        free = request_by(mixer.blend("auth.User"))
+        request = post_request(
+            other,
+            {
+                "action": "reject",
+                "_selected_action": [str(claimed.pk), str(free.pk)],
+                "confirm_reject": "1",
+                "decision_note": "batch",
+            },
+        )
+
+        admin_obj.reject(request, ChangeRequestField.objects.filter(pk__in=[claimed.pk, free.pk]))
+
+        reported = " ".join(str(message) for message in request._messages)
+        assert "Rejected: 1" in reported
+        assert "skipped (claimed by another reviewer): 1" in reported
 
 
 @pytest.mark.django_db

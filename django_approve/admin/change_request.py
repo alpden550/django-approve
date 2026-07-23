@@ -142,8 +142,8 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
         A terminal request is locked to its current status. For a `pending`
         request: `rejected` is the reviewer's verb (hidden from the author,
-        whose withdrawal verb is `canceled`); `approved` is also hidden from
-        the author while four-eyes is on; `canceled` is hidden from reviewers.
+        whose withdrawal verb is `cancelled`); `approved` is also hidden from
+        the author while four-eyes is on; `cancelled` is hidden from reviewers.
         `deleted` is system-only and never offered.
         """
         if obj.status != ApprovalStatusChoices.PENDING:
@@ -206,23 +206,58 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
             return (*base, "decision_note", "status")
         return base
 
-    def save_model(self, request, obj, form, change) -> None:
-        if "status" not in form.changed_data:
-            super().save_model(request, obj, form, change)
-            return
+    @staticmethod
+    def _is_withdrawal(obj: ChangeRequestField, form) -> bool:
+        """The author's `cancelled` withdraws their own request — the lock governs decisions, not withdrawal."""
+        return "status" in form.changed_data and obj.status == ApprovalStatusChoices.CANCELLED
 
-        if not obj.can_be_decided_by(request.user):  # pyrefly: ignore [bad-argument-type]
-            self.message_user(request, "This request is claimed by another reviewer.", level=messages.ERROR)
-            return
+    @staticmethod
+    def _decidable_under_lock(obj: ChangeRequestField, user: AbstractBaseUser) -> bool:
+        """Re-read the row under `select_for_update` so the claim check cannot race a concurrent claim."""
+        stored = ChangeRequestField.objects.select_for_update().filter(pk=obj.pk).first()
+        return stored is None or stored.can_be_decided_by(user)
 
-        if obj.assignee_id is None:  # pyrefly: ignore [missing-attribute]
-            obj.assignee = request.user
-
-        obj.approved_by = request.user
-        if not self._apply_if_approved(request, obj):
-            return
+    def _save_and_emit(self, request: HttpRequest, obj: ChangeRequestField, form, change) -> None:
         super().save_model(request, obj, form, change)
         self._emit_status_change(obj)
+
+    def save_model(self, request, obj, form, change) -> None:
+        if self._is_withdrawal(obj, form):
+            obj.approved_by = request.user
+            self._save_and_emit(request, obj, form, change)
+            return
+
+        with transaction.atomic():
+            if not self._decidable_under_lock(obj, request.user):  # pyrefly: ignore [bad-argument-type]
+                self.message_user(request, "This request is claimed by another reviewer.", level=messages.ERROR)
+                return
+            if "status" not in form.changed_data:
+                super().save_model(request, obj, form, change)
+                return
+
+            self._claim_for(obj, request.user)  # pyrefly: ignore [bad-argument-type]
+            if not self._apply_if_approved(request, obj):
+                return
+            self._save_and_emit(request, obj, form, change)
+
+    @staticmethod
+    def _claim_for(obj: ChangeRequestField, reviewer: AbstractBaseUser) -> list[str]:
+        """Claim `obj` for `reviewer` when it is unclaimed and attribute the decision to them.
+
+        Args:
+            obj: The request being decided; mutated in place.
+            reviewer: The user making the decision.
+
+        Returns:
+            The field names to pass to `save(update_fields=...)`, so a bulk path persists
+            the claim only when one was actually taken.
+        """
+        fields = ["status", "approved_by", "updated"]
+        obj.approved_by = reviewer  # pyrefly: ignore [bad-assignment]
+        if obj.assignee_id is None:  # pyrefly: ignore [missing-attribute]
+            obj.assignee = reviewer  # pyrefly: ignore [bad-assignment]
+            fields.append("assignee")
+        return fields
 
     def _apply_if_approved(self, request: HttpRequest, obj: ChangeRequestField) -> bool:
         """Apply the change when the decision is `approved`; message and fail on conflict/self-approval."""
@@ -247,17 +282,13 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
     @staticmethod
     def _apply_one(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> str:
-        if not change_request.can_be_decided_by(reviewer):
-            return "locked"
-        updated_fields = ["status", "approved_by", "updated"]
         try:
             with transaction.atomic():
+                if not ChangeRequestFieldAdmin._decidable_under_lock(change_request, reviewer):
+                    return "locked"
                 apply_change(change_request=change_request, reviewer=reviewer)
                 change_request.status = ApprovalStatusChoices.APPROVED
-                change_request.approved_by = reviewer  # pyrefly: ignore [bad-assignment]
-                if change_request.assignee_id is None:  # pyrefly: ignore [missing-attribute]
-                    change_request.assignee = reviewer  # pyrefly: ignore [bad-assignment]
-                    updated_fields.append("assignee")
+                updated_fields = ChangeRequestFieldAdmin._claim_for(change_request, reviewer)
                 change_request.save(update_fields=updated_fields)
                 emit_on_commit(request_approved, change_request)
         except ConflictError:
@@ -295,11 +326,19 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         updated = releasable.update(assignee=None, updated=timezone.now())
         self.message_user(request, f"Released: {updated}")
 
-    def _apply_reject(self, request: HttpRequest, ids: list[int], note: str) -> int:
+    def _apply_reject(self, request: HttpRequest, ids: list[int], note: str) -> tuple[int, int]:
+        """Reject every selected request the reviewer may decide, claiming the unclaimed ones.
+
+        Returns:
+            How many requests were rejected, and how many were left alone because another
+            reviewer holds them.
+        """
         with transaction.atomic():
-            locked = ChangeRequestField.objects.select_for_update().filter(
-                pk__in=ids,
-                status=ApprovalStatusChoices.PENDING,
+            locked = list(
+                ChangeRequestField.objects.select_for_update().filter(
+                    pk__in=ids,
+                    status=ApprovalStatusChoices.PENDING,
+                )
             )
             allowed = [
                 change_request
@@ -325,7 +364,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
                 if change_request.pk in unclaimed:
                     change_request.assignee = request.user  # pyrefly: ignore [bad-assignment]
                 emit_on_commit(request_rejected, change_request)
-        return len(allowed)
+        return len(allowed), len(locked) - len(allowed)
 
     def _reject_confirmation(
         self,
@@ -352,6 +391,9 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         if not note:
             return self._reject_confirmation(request, pending, error="A reason is required to reject.")
 
-        count = self._apply_reject(request, list(pending.values_list("pk", flat=True)), note)
-        self.message_user(request, f"Rejected: {count}")
+        rejected, skipped = self._apply_reject(request, list(pending.values_list("pk", flat=True)), note)
+        msg = f"Rejected: {rejected}"
+        if skipped:
+            msg += f"; skipped (claimed by another reviewer): {skipped}"
+        self.message_user(request, msg)
         return None
