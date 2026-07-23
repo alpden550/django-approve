@@ -1,10 +1,9 @@
 from collections import Counter
-from typing import Any
 
 from django.contrib import admin, messages
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
-from django.db.models import Model, QuerySet
+from django.db.models import QuerySet
 from django.forms import ModelForm
 from django.http import HttpRequest
 from django.template.response import TemplateResponse
@@ -15,7 +14,11 @@ from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.exceptions import ConflictError, SelfApprovalError
 from django_approve.models.change_request import ChangeRequestField
-from django_approve.serializers import describe_change, resolve_display_value
+from django_approve.serializers import (
+    describe_change,
+    nonempty_items,
+    resolve_display_value,
+)
 from django_approve.services import apply_change
 from django_approve.signals import (
     emit_on_commit,
@@ -74,7 +77,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         "created",
     )
     _PAYLOAD_CHANGE_TYPES = (ChangeTypeChoices.CREATE, ChangeTypeChoices.DELETE)
-    _EMPTY_PAYLOAD_VALUES = (None, "", [], {})
+    _SUMMARY_MAX_LEN = 80
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[ChangeRequestField]:
         return super().get_queryset(request).prefetch_related("target")
@@ -92,32 +95,17 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         )
 
     @staticmethod
-    def _target_model(obj: ChangeRequestField) -> type[Model] | None:
-        return obj.content_type.model_class() if obj.content_type else None  # pyrefly: ignore [missing-attribute]
-
-    @staticmethod
-    def _nonempty_payload_items(payload: dict[str, Any] | None) -> list[tuple[str, Any]]:
-        empty = ChangeRequestFieldAdmin._EMPTY_PAYLOAD_VALUES
-        return [(name, value) for name, value in (payload or {}).items() if value not in empty]
-
-    @staticmethod
     def _status_context(obj: ChangeRequestField) -> dict[str, object]:
         """Lets the card headline say what happened instead of always promising approval."""
-        return {
-            "is_pending": obj.status == ApprovalStatusChoices.PENDING,
-            "status_label": ApprovalStatusChoices(obj.status).label,
-        }
+        return {"is_pending": obj.is_pending, "status_label": obj.status_label}
 
     @staticmethod
     def _payload_context(obj: ChangeRequestField | None) -> dict[str, object]:
         if obj is None or obj.change_type not in ChangeRequestFieldAdmin._PAYLOAD_CHANGE_TYPES or not obj.payload:
             return {}
-        model_cls = ChangeRequestFieldAdmin._target_model(obj)
+        model_cls = obj.target_model
         model = obj.content_type.name if obj.content_type else "object"
-        items = [
-            (name, resolve_display_value(model_cls, name, value))
-            for name, value in ChangeRequestFieldAdmin._nonempty_payload_items(obj.payload)
-        ]
+        items = [(name, resolve_display_value(model_cls, name, value)) for name, value in nonempty_items(obj.payload)]
         return {
             "payload_items": items,
             "payload_model": model,
@@ -129,7 +117,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
     def _update_context(obj: ChangeRequestField | None) -> dict[str, object]:
         if obj is None or obj.change_type != ChangeTypeChoices.UPDATE:
             return {}
-        model_cls = ChangeRequestFieldAdmin._target_model(obj)
+        model_cls = obj.target_model
         return {
             "update_field": obj.field_name,
             "update_old": resolve_display_value(model_cls, obj.field_name, obj.old_value),
@@ -149,20 +137,13 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         return False
 
     @staticmethod
-    def _can_decide(obj: ChangeRequestField, user: AbstractBaseUser) -> bool:
-        """A reviewer may decide an unclaimed request, or one they hold; superuser always may."""
-        if obj.assignee_id is None:  # pyrefly: ignore [missing-attribute]
-            return True
-        return obj.assignee_id == user.pk or bool(user.is_superuser)  # pyrefly: ignore [missing-attribute]
-
-    @staticmethod
     def _allowed_statuses(obj: ChangeRequestField, user: AbstractBaseUser) -> list[tuple[str, str]]:
         """Status choices selectable in the form for the given user.
 
         A terminal request is locked to its current status. For a `pending`
         request: `rejected` is the reviewer's verb (hidden from the author,
-        whose withdrawal verb is `cancelled`); `approved` is also hidden from
-        the author while four-eyes is on; `cancelled` is hidden from reviewers.
+        whose withdrawal verb is `canceled`); `approved` is also hidden from
+        the author while four-eyes is on; `canceled` is hidden from reviewers.
         `deleted` is system-only and never offered.
         """
         if obj.status != ApprovalStatusChoices.PENDING:
@@ -179,8 +160,6 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
         return [choice for choice in ApprovalStatusChoices.choices if choice[0] not in excluded]
 
-    _SUMMARY_MAX_LEN = 80
-
     @admin.display(description="Summary")
     def summary(self, obj: ChangeRequestField) -> str:
         text = describe_change(obj)
@@ -192,40 +171,39 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         form_class = super().get_form(request, obj, change=change, **kwargs)
         if obj is None:
             return form_class
+        return self._restrict_decision(form_class, self._allowed_statuses(obj, request.user))
 
-        allowed = self._allowed_statuses(obj, request.user)
+    @staticmethod
+    def _restrict_decision(form_class: type[ModelForm], allowed: list[tuple[str, str]]) -> type[ModelForm]:
+        """Narrow the status choices to `allowed` and demand a reason on reject.
+
+        Both are skipped when the field in question is absent, which is how a
+        terminal request arrives here: everything on it is readonly.
+        """
 
         class RestrictedStatusForm(form_class):
             def __init__(self, *args, **inner_kwargs):
                 super().__init__(*args, **inner_kwargs)
-                self.fields["status"].choices = allowed  # pyrefly: ignore [missing-attribute]
+                if "status" in self.fields:
+                    self.fields["status"].choices = allowed  # pyrefly: ignore [missing-attribute]
 
             def clean(self):
                 cleaned = super().clean() or {}
-                ChangeRequestFieldAdmin._require_note_on_reject(self, cleaned)
+                if (
+                    "decision_note" in self.fields
+                    and cleaned.get("status") == ApprovalStatusChoices.REJECTED
+                    and not cleaned.get("decision_note")
+                ):
+                    self.add_error("decision_note", "A reason is required to reject.")
                 return cleaned
 
         return RestrictedStatusForm
 
-    @staticmethod
-    def _require_note_on_reject(form: ModelForm, cleaned: dict[str, Any]) -> None:
-        """Rejecting needs a reason; skipped when the note is frozen (terminal request)."""
-        if "decision_note" not in form.fields:
-            return
-        if cleaned.get("status") == ApprovalStatusChoices.REJECTED and not cleaned.get("decision_note"):
-            form.add_error("decision_note", "A reason is required to reject.")
-
-    @staticmethod
-    def _stored_status(obj: ChangeRequestField) -> str | None:
-        """Status as persisted, ignoring what a bound form already wrote onto the instance."""
-        if obj.pk is None:
-            return None
-        return ChangeRequestField.objects.filter(pk=obj.pk).values_list("status", flat=True).first()
-
     def get_readonly_fields(self, request, obj=None):
+        """A terminal request is history: nothing on it stays editable, the decision included."""
         base = super().get_readonly_fields(request, obj)
-        if obj is not None and self._stored_status(obj) not in (None, ApprovalStatusChoices.PENDING):
-            return (*base, "decision_note")
+        if obj is not None and obj.stored_status() not in (None, ApprovalStatusChoices.PENDING):
+            return (*base, "decision_note", "status")
         return base
 
     def save_model(self, request, obj, form, change) -> None:
@@ -233,7 +211,7 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
             super().save_model(request, obj, form, change)
             return
 
-        if not self._can_decide(obj, request.user):
+        if not obj.can_be_decided_by(request.user):  # pyrefly: ignore [bad-argument-type]
             self.message_user(request, "This request is claimed by another reviewer.", level=messages.ERROR)
             return
 
@@ -269,12 +247,18 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
     @staticmethod
     def _apply_one(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> str:
+        if not change_request.can_be_decided_by(reviewer):
+            return "locked"
+        updated_fields = ["status", "approved_by", "updated"]
         try:
             with transaction.atomic():
                 apply_change(change_request=change_request, reviewer=reviewer)
                 change_request.status = ApprovalStatusChoices.APPROVED
                 change_request.approved_by = reviewer  # pyrefly: ignore [bad-assignment]
-                change_request.save(update_fields=["status", "approved_by", "updated"])
+                if change_request.assignee_id is None:  # pyrefly: ignore [missing-attribute]
+                    change_request.assignee = reviewer  # pyrefly: ignore [bad-assignment]
+                    updated_fields.append("assignee")
+                change_request.save(update_fields=updated_fields)
                 emit_on_commit(request_approved, change_request)
         except ConflictError:
             return "conflict"
@@ -293,6 +277,8 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
             msg += f"; skipped (conflict): {outcomes['conflict']}"
         if outcomes["blocked"]:
             msg += f"; skipped (self-approval): {outcomes['blocked']}"
+        if outcomes["locked"]:
+            msg += f"; skipped (claimed by another reviewer): {outcomes['locked']}"
         self.message_user(request, msg)
 
     @admin.action(description="Claim selected change requests")
@@ -315,17 +301,29 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
                 pk__in=ids,
                 status=ApprovalStatusChoices.PENDING,
             )
-            allowed = [cr for cr in locked if self._can_decide(cr, request.user)]  # pyrefly: ignore [bad-argument-type]
-            ChangeRequestField.objects.filter(pk__in=[cr.pk for cr in allowed]).update(
+            allowed = [
+                change_request
+                for change_request in locked
+                if change_request.can_be_decided_by(request.user)  # pyrefly: ignore [bad-argument-type]
+            ]
+            unclaimed = {
+                change_request.pk
+                for change_request in allowed
+                if change_request.assignee_id is None  # pyrefly: ignore [missing-attribute]
+            }
+            ChangeRequestField.objects.filter(pk__in=[change_request.pk for change_request in allowed]).update(
                 status=ApprovalStatusChoices.REJECTED,
                 approved_by=request.user,
                 decision_note=note,
                 updated=timezone.now(),
             )
+            ChangeRequestField.objects.filter(pk__in=unclaimed).update(assignee=request.user)
             for change_request in allowed:
                 change_request.status = ApprovalStatusChoices.REJECTED
                 change_request.approved_by = request.user  # pyrefly: ignore [bad-assignment]
                 change_request.decision_note = note
+                if change_request.pk in unclaimed:
+                    change_request.assignee = request.user  # pyrefly: ignore [bad-assignment]
                 emit_on_commit(request_rejected, change_request)
         return len(allowed)
 

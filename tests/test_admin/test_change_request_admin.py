@@ -56,15 +56,24 @@ class TestChangeRequestFieldAdminStatusChoices:
         choices = status_choices(change_admin, request_as(maker), change_request)
         assert choices == {S.PENDING, S.APPROVED, S.CANCELLED}
 
-    def test_terminal_status_is_not_reopenable_by_reviewer(self, change_admin, maker):
+    def test_terminal_status_is_readonly_for_reviewer(self, change_admin, maker):
+        change_request = request_by(maker)
+        change_request.status = S.REJECTED
+        change_request.save(update_fields=["status"])
+        checker = mixer.blend("auth.User")
+        request = request_as(checker)
+
+        assert "status" in change_admin.get_readonly_fields(request, obj=change_request)
+
+    def test_terminal_request_offers_no_editable_field(self, change_admin, maker):
         change_request = request_by(maker)
         change_request.status = S.REJECTED
         change_request.save(update_fields=["status"])
         checker = mixer.blend("auth.User")
 
-        choices = status_choices(change_admin, request_as(checker), change_request)
+        form_class = change_admin.get_form(request_as(checker), obj=change_request)
 
-        assert choices == {S.REJECTED}
+        assert not form_class(instance=change_request).fields
 
 
 @pytest.mark.django_db
@@ -240,11 +249,6 @@ class TestChangeRequestFieldAdminCreate:
         items = dict(change_admin._payload_context(cr)["payload_items"])
 
         assert items == {"name": "w", "quantity": 0}
-
-    def test_nonempty_payload_items_keeps_falsy_data_drops_empties(self, change_admin):
-        payload = {"a": None, "b": "", "c": [], "d": {}, "zero": 0, "flag": False, "text": "x"}
-
-        assert change_admin._nonempty_payload_items(payload) == [("zero", 0), ("flag", False), ("text", "x")]
 
     def test_payload_summary_hides_empty_fields(self, change_admin):
         maker = mixer.blend("auth.User")

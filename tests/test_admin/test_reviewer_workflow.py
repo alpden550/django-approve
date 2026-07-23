@@ -5,7 +5,7 @@ from mixer.backend.django import mixer
 from django_approve.admin.change_request import ChangeRequestFieldAdmin
 from django_approve.models import ChangeRequestField
 from tests.helpers import FakeForm, S, post_request, request_as
-from tests.test_admin.helpers import request_by
+from tests.test_admin.helpers import applicable_request_by, request_by
 
 
 @pytest.mark.django_db
@@ -14,25 +14,22 @@ class TestAssigneeLock:
         return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
 
     def test_can_decide_unassigned_is_true(self):
-        admin_obj = self._admin()
         reviewer = mixer.blend("auth.User")
         cr = request_by(mixer.blend("auth.User"))
-        assert admin_obj._can_decide(cr, reviewer) is True
+        assert cr.can_be_decided_by(reviewer) is True
 
     def test_can_decide_other_assignee_is_false(self):
-        admin_obj = self._admin()
         a, b = mixer.blend("auth.User"), mixer.blend("auth.User")
         cr = request_by(mixer.blend("auth.User"))
         cr.assignee = a
-        assert admin_obj._can_decide(cr, b) is False
+        assert cr.can_be_decided_by(b) is False
 
     def test_can_decide_superuser_overrides(self):
-        admin_obj = self._admin()
         a = mixer.blend("auth.User")
         su = mixer.blend("auth.User", is_superuser=True)
         cr = request_by(mixer.blend("auth.User"))
         cr.assignee = a
-        assert admin_obj._can_decide(cr, su) is True
+        assert cr.can_be_decided_by(su) is True
 
     def test_deciding_unassigned_auto_claims(self):
         admin_obj = self._admin()
@@ -251,6 +248,49 @@ class TestBatchRejectPage:
         cr.refresh_from_db()
         assert cr.status == S.PENDING
 
+    def test_confirm_auto_claims_an_unclaimed_request(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = request_by(mixer.blend("auth.User"))
+        request = post_request(
+            reviewer,
+            {
+                "action": "reject",
+                "_selected_action": [str(cr.pk)],
+                "confirm_reject": "1",
+                "decision_note": "no",
+            },
+        )
+
+        admin_obj.reject(request, ChangeRequestField.objects.filter(pk=cr.pk))
+
+        cr.refresh_from_db()
+        assert cr.status == S.REJECTED
+        assert cr.assignee == reviewer
+
+    def test_confirm_keeps_the_original_assignee_on_a_claimed_request(self):
+        admin_obj = self._admin()
+        holder = mixer.blend("auth.User")
+        su = mixer.blend("auth.User", is_superuser=True)
+        cr = request_by(mixer.blend("auth.User"))
+        cr.assignee = holder
+        cr.save(update_fields=["assignee"])
+        request = post_request(
+            su,
+            {
+                "action": "reject",
+                "_selected_action": [str(cr.pk)],
+                "confirm_reject": "1",
+                "decision_note": "override",
+            },
+        )
+
+        admin_obj.reject(request, ChangeRequestField.objects.filter(pk=cr.pk))
+
+        cr.refresh_from_db()
+        assert cr.status == S.REJECTED
+        assert cr.assignee == holder
+
     def test_confirm_skips_request_claimed_by_another(self):
         admin_obj = self._admin()
         a, b = mixer.blend("auth.User"), mixer.blend("auth.User")
@@ -272,3 +312,46 @@ class TestBatchRejectPage:
         cr.refresh_from_db()
         assert cr.status == S.PENDING
         assert cr.decision_note == ""
+
+
+@pytest.mark.django_db
+class TestBatchApproveLock:
+    def _admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    def test_skips_request_claimed_by_another(self):
+        admin_obj = self._admin()
+        holder, other = mixer.blend("auth.User"), mixer.blend("auth.User")
+        cr = applicable_request_by(mixer.blend("auth.User"))
+        cr.assignee = holder
+        cr.save(update_fields=["assignee"])
+
+        admin_obj.approve(post_request(other), ChangeRequestField.objects.filter(pk=cr.pk))
+
+        cr.refresh_from_db()
+        assert cr.status == S.PENDING
+        assert cr.assignee == holder
+
+    def test_auto_claims_an_unclaimed_request(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = applicable_request_by(mixer.blend("auth.User"))
+
+        admin_obj.approve(post_request(reviewer), ChangeRequestField.objects.filter(pk=cr.pk))
+
+        cr.refresh_from_db()
+        assert cr.status == S.APPROVED
+        assert cr.assignee == reviewer
+
+    def test_decides_a_request_the_reviewer_holds(self):
+        admin_obj = self._admin()
+        reviewer = mixer.blend("auth.User")
+        cr = applicable_request_by(mixer.blend("auth.User"))
+        cr.assignee = reviewer
+        cr.save(update_fields=["assignee"])
+
+        admin_obj.approve(post_request(reviewer), ChangeRequestField.objects.filter(pk=cr.pk))
+
+        cr.refresh_from_db()
+        assert cr.status == S.APPROVED
+        assert cr.assignee == reviewer
