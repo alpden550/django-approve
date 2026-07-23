@@ -29,17 +29,16 @@ class FakeForm:
         self.cleaned_data = cleaned_data
 
 
-def request_as(user):
-    request = RequestFactory().get("/")
+def _authenticated(request, user):
     request.user = user
     request.session = {}
     request._messages = FallbackStorage(request)
     return request
 
 
-def post_request(user, data=None):
-    request = RequestFactory().post("/", data or {})
-    request.user = user
-    request.session = {}
-    request._messages = FallbackStorage(request)
-    return request
+def request_as(user, path="/"):
+    return _authenticated(RequestFactory().get(path), user)
+
+
+def post_request(user, data=None, path="/"):
+    return _authenticated(RequestFactory().post(path, data or {}), user)

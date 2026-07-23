@@ -1,21 +1,12 @@
 from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
-from django.contrib.messages.storage.fallback import FallbackStorage
-from django.test import RequestFactory
 from mixer.backend.django import mixer
 
 from django_approve.config import conf
-from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
+from django_approve.cons import ChangeTypeChoices
 from django_approve.models import ChangeRequestField
+from tests.helpers import S
 from tests.models import Sample
-
-
-def request_to(path, user):
-    request = RequestFactory().get(path)
-    request.user = user
-    request.session = {}
-    request._messages = FallbackStorage(request)
-    return request
 
 
 def approver(*, is_active=True):
@@ -35,5 +26,5 @@ def pending_request():
         change_type=ChangeTypeChoices.UPDATE,
         old_value=1,
         new_value=2,
-        status=ApprovalStatusChoices.PENDING,
+        status=S.PENDING,
     )

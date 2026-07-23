@@ -2,7 +2,8 @@ import pytest
 from mixer.backend.django import mixer
 
 from django_approve.middlewares import PendingApprovalsNoticeMiddleware
-from tests.test_middlewares.helpers import approver, pending_request, request_to
+from tests.helpers import request_as
+from tests.test_middlewares.helpers import approver, pending_request
 
 
 @pytest.mark.django_db
@@ -14,7 +15,7 @@ class TestPendingApprovalsNoticeMiddleware:
     def test_notifies_approver_of_pending_requests_on_admin_index(self, middleware):
         reviewer = approver()
         pending_request()
-        request = request_to("/admin/", reviewer)
+        request = request_as(reviewer, "/admin/")
 
         middleware(request)
 
@@ -24,7 +25,7 @@ class TestPendingApprovalsNoticeMiddleware:
 
     def test_no_notice_without_pending_requests(self, middleware):
         reviewer = approver()
-        request = request_to("/admin/", reviewer)
+        request = request_as(reviewer, "/admin/")
 
         middleware(request)
 
@@ -33,7 +34,7 @@ class TestPendingApprovalsNoticeMiddleware:
     def test_no_notice_for_non_approver(self, middleware):
         user = mixer.blend("auth.User", is_active=True)
         pending_request()
-        request = request_to("/admin/", user)
+        request = request_as(user, "/admin/")
 
         middleware(request)
 
@@ -42,7 +43,7 @@ class TestPendingApprovalsNoticeMiddleware:
     def test_no_notice_outside_admin_index(self, middleware):
         reviewer = approver()
         pending_request()
-        request = request_to("/admin/login/", reviewer)
+        request = request_as(reviewer, "/admin/login/")
 
         middleware(request)
 
@@ -51,7 +52,7 @@ class TestPendingApprovalsNoticeMiddleware:
     def test_no_notice_for_inactive_approver(self, middleware):
         reviewer = approver(is_active=False)
         pending_request()
-        request = request_to("/admin/", reviewer)
+        request = request_as(reviewer, "/admin/")
 
         middleware(request)
 
