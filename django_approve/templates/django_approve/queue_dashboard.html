@@ -1,0 +1,40 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block extrastyle %}{{ block.super }}
+  <link rel="stylesheet" href="{% static 'django_approve/change_request.css' %}">
+{% endblock %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">Home</a>
+    &rsaquo; <a href="{{ changelist_url }}">{{ opts.verbose_name_plural|capfirst }}</a>
+    &rsaquo; {{ title }}
+  </div>
+{% endblock %}
+
+{% block content %}
+  <div class="dja-queue">
+    <ul class="dja-queue-tiles">
+      {% for tile in tiles %}
+        <li class="dja-queue-tile">
+          <a href="{{ changelist_url }}?{{ tile.query }}">
+            <span class="dja-queue-tile__count">{{ tile.count }}</span>
+            <span class="dja-queue-tile__label">{{ tile.label }}</span>
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+    <p class="dja-queue-note">Counted across the whole queue, not the current changelist filter.</p>
+
+    {% if is_empty %}
+      <p class="dja-queue-empty">Nothing is waiting for review.</p>
+    {% else %}
+      <div class="dja-queue-tables">
+        {% include "django_approve/queue_table.html" with caption="By reviewer" rows=by_assignee %}
+        {% include "django_approve/queue_table.html" with caption="By target model" rows=by_target_model %}
+        {% include "django_approve/queue_table.html" with caption="By age" rows=by_age %}
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}

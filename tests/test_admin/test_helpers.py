@@ -1,3 +1,4 @@
+from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
 from mixer.backend.django import mixer
 
@@ -6,6 +7,18 @@ from django_approve.models import ChangeRequestField
 from django_approve.serializers import compute_payload_hash
 from tests.helpers import NEW_AMOUNT, OLD_AMOUNT, S
 from tests.models import Sample
+
+
+def reviewer(**kwargs):
+    """Staff user carrying the `view` permission the dashboard checks."""
+    user = mixer.blend("auth.User", is_staff=True, is_active=True, **kwargs)
+    user.user_permissions.add(
+        Permission.objects.get(
+            content_type=ContentType.objects.get_for_model(ChangeRequestField),
+            codename="view_changerequestfield",
+        ),
+    )
+    return user
 
 
 def media_files():

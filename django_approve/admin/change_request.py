@@ -2,14 +2,17 @@ from collections import Counter
 
 from django.contrib import admin, messages
 from django.contrib.auth.models import AbstractBaseUser
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import QuerySet, Value
 from django.db.models.functions import Coalesce
 from django.forms import ModelForm
 from django.http import HttpRequest
 from django.template.response import TemplateResponse
+from django.urls import URLPattern, path, reverse
 from django.utils import timezone
 
+from django_approve.admin.dashboard import QueueDashboard
 from django_approve.admin.filters import TargetModelFilter
 from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
@@ -63,6 +66,8 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
     actions = ("approve", "reject", "claim", "release")
     list_select_related = ("content_type", "requested_by", "approved_by", "assignee")
     change_form_template = "django_approve/changerequest_change_form.html"
+    change_list_template = "django_approve/changerequest_change_list.html"
+    dashboard_class = QueueDashboard
 
     class Media:
         css = {"all": ("django_approve/change_request.css",)}  # noqa: RUF012
@@ -82,6 +87,33 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
     def get_queryset(self, request: HttpRequest) -> QuerySet[ChangeRequestField]:
         return super().get_queryset(request).prefetch_related("target")
+
+    def get_urls(self) -> list[URLPattern]:
+        dashboard = self.admin_site.admin_view(self.dashboard_view)
+        return [
+            path("dashboard/", dashboard, name="django_approve_changerequestfield_dashboard"),
+            *super().get_urls(),
+        ]
+
+    def dashboard_view(self, request: HttpRequest) -> TemplateResponse:
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        return TemplateResponse(request, "django_approve/queue_dashboard.html", self._dashboard_context(request))
+
+    def _dashboard_context(self, request: HttpRequest) -> dict[str, object]:
+        dashboard = self.dashboard_class(request.user)  # pyrefly: ignore [bad-argument-type]
+        tiles = dashboard.tiles()
+        return {
+            **self.admin_site.each_context(request),
+            "title": "Review queue",
+            "opts": self.opts,
+            "tiles": tiles,
+            "is_empty": not tiles[0]["count"],
+            "by_assignee": dashboard.by_assignee(),
+            "by_target_model": dashboard.by_target_model(),
+            "by_age": dashboard.by_age(),
+            "changelist_url": reverse("admin:django_approve_changerequestfield_changelist"),
+        }
 
     def get_fieldsets(self, request, obj=None):
         if obj is not None and obj.change_type in self._PAYLOAD_CHANGE_TYPES:

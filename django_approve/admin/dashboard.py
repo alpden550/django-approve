@@ -26,6 +26,8 @@ class QueueDashboard:
         ("Over 7 days", None),
     )
     TOP_ROWS = 8
+    TOTAL_LABEL = "In the queue"
+    MINE_LABEL = "Mine"
     UNCLAIMED_LABEL = "Unclaimed"
     REST_REVIEWERS_LABEL = "Everyone else"
     REST_MODELS_LABEL = "Other models"
@@ -40,6 +42,15 @@ class QueueDashboard:
             mine=Count("pk", filter=Q(assignee_id=self.user.pk)),
             unclaimed=Count("pk", filter=Q(assignee__isnull=True)),
         )
+
+    def tiles(self) -> list[dict[str, Any]]:
+        """The three headline numbers, each linking at the changelist slice it counts."""
+        counters = self.counters()
+        return [
+            self._row(self.TOTAL_LABEL, counters["total"], self.query()),
+            self._row(self.MINE_LABEL, counters["mine"], self.query(assignee__id__exact=self.user.pk)),
+            self._row(self.UNCLAIMED_LABEL, counters["unclaimed"], self.query(assignee__isnull=True)),
+        ]
 
     def by_assignee(self) -> list[dict[str, Any]]:
         counts = self._grouped("assignee_id")

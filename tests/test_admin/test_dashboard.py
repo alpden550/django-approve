@@ -1,7 +1,9 @@
 from datetime import timedelta
+from http import HTTPStatus
 
 import pytest
 from django.contrib.contenttypes.models import ContentType
+from django.urls import reverse
 from django.utils import timezone
 from mixer.backend.django import mixer
 
@@ -13,6 +15,7 @@ from tests.test_admin.test_helpers import (
     claimed_by,
     pending_create,
     request_by,
+    reviewer,
 )
 
 TOP_ROWS = QueueDashboard.TOP_ROWS
@@ -168,3 +171,74 @@ class TestPendingByAge:
         rows = Fortnightly(mixer.blend("auth.User")).by_age()
 
         assert [row["count"] for row in rows] == [1, 0]
+
+
+@pytest.mark.django_db
+class TestDashboardView:
+    URL = "/admin/django_approve/changerequestfield/dashboard/"
+
+    def test_reviewer_sees_the_dashboard(self, client):
+        client.force_login(reviewer())
+
+        response = client.get(self.URL)
+
+        assert response.status_code == HTTPStatus.OK
+
+    def test_the_route_is_reversible(self):
+        assert reverse("admin:django_approve_changerequestfield_dashboard") == self.URL
+
+    def test_user_without_permission_is_denied(self, client):
+        client.force_login(mixer.blend("auth.User", is_staff=True, is_active=True))
+
+        response = client.get(self.URL)
+
+        assert response.status_code == HTTPStatus.FORBIDDEN
+
+    def test_anonymous_user_is_redirected_to_login(self, client):
+        response = client.get(self.URL)
+
+        assert response.status_code == HTTPStatus.FOUND
+
+    def test_tiles_report_the_queue(self, client):
+        me = reviewer()
+        claimed_by(me)
+        request_by(mixer.blend("auth.User"))
+        client.force_login(me)
+
+        tiles = client.get(self.URL).context["tiles"]
+
+        assert [tile["count"] for tile in tiles] == [2, 1, 1]
+
+    def test_rows_link_into_the_changelist_with_filters(self, client):
+        me = reviewer()
+        claimed_by(me)
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        expected = f"/admin/django_approve/changerequestfield/?status__exact=pending&amp;assignee__id__exact={me.pk}"
+        assert expected in content
+
+    def test_oldest_bucket_is_marked_with_text(self, client):
+        me = reviewer()
+        backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=30))
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert "needs attention" in content
+
+    def test_empty_queue_renders_a_placeholder(self, client):
+        client.force_login(reviewer())
+
+        response = client.get(self.URL)
+
+        assert response.context["is_empty"] is True
+        assert "Nothing is waiting for review." in response.content.decode()
+
+    def test_changelist_offers_a_link_to_the_dashboard(self, client):
+        client.force_login(reviewer())
+
+        content = client.get("/admin/django_approve/changerequestfield/").content.decode()
+
+        assert self.URL in content
