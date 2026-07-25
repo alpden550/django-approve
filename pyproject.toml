@@ -1,6 +1,6 @@
 [project]
 name = "django-approve-flow"
-version = "0.8.0"
+version = "0.9.0"
 description = "Moderate edits, creation and deletion in the Django admin: tracked changes wait for a second person's approval (four-eyes / maker-checker)"
 authors = [
     {name = "Denis Novikov",email = "alpden550@gmail.com"}
@@ -13,7 +13,6 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Web Environment",
     "Framework :: Django",
-    "Framework :: Django :: 5.1",
     "Framework :: Django :: 5.2",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
@@ -23,7 +22,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "django (>=5.1)"
+    "django (>=5.2)"
 ]
 
 [project.urls]
