@@ -12,7 +12,7 @@ from django_approve.models import ChangeRequestField
 from django_approve.serializers import serialize_object
 from tests.helpers import FakeForm, S, SampleAdmin, request_as
 from tests.models import Sample, Widget
-from tests.test_admin.helpers import pending_create, request_by, status_choices
+from tests.test_admin.test_helpers import pending_create, request_by, status_choices
 
 
 class TestChangeRequestFieldAdminFilters:

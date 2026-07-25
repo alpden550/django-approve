@@ -5,7 +5,7 @@ from mixer.backend.django import mixer
 from django_approve.admin.change_request import ChangeRequestFieldAdmin
 from django_approve.models import ChangeRequestField
 from tests.helpers import FakeForm, S, post_request, request_as
-from tests.test_admin.helpers import applicable_request_by, request_by
+from tests.test_admin.test_helpers import applicable_request_by, request_by
 
 
 @pytest.mark.django_db

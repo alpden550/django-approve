@@ -39,6 +39,18 @@ def applicable_request_by(requester):
     return _amount_request(mixer.blend(Sample, amount=OLD_AMOUNT), requester, OLD_AMOUNT, NEW_AMOUNT)
 
 
+def claimed_by(assignee, requester=None):
+    change_request = request_by(requester or mixer.blend("auth.User"))
+    change_request.assignee = assignee
+    change_request.save(update_fields=["assignee"])
+    return change_request
+
+
+def backdate(change_request, moment):
+    ChangeRequestField.objects.filter(pk=change_request.pk).update(created=moment)
+    return change_request
+
+
 def status_choices(change_admin, request, change_request):
     form_class = change_admin.get_form(request, obj=change_request)
     form = form_class(instance=change_request)
