@@ -6,6 +6,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import Model, Q
 from django.dispatch import Signal
+from django.utils import timezone
 
 from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices
@@ -89,7 +90,8 @@ def cleanup_orphan_requests(sender: type[Model], instance: Model, **kwargs: Any)
     out of `pending` releases the per-field lock while keeping the row as audit;
     already terminal (`approved`/`rejected`) requests are left untouched. Any
     files staged for those requests are discarded on commit, since they will
-    never be adopted by an object.
+    never be adopted by an object. `updated` is stamped by hand because a
+    queryset update bypasses `auto_now`.
     """
     if not registry.is_registered(sender):
         return
@@ -102,4 +104,4 @@ def cleanup_orphan_requests(sender: type[Model], instance: Model, **kwargs: Any)
     )
     for change_request in pending:
         transaction.on_commit(lambda cr=change_request: discard_staged_files(cr))
-    pending.update(status=ApprovalStatusChoices.DELETED)
+    pending.update(status=ApprovalStatusChoices.DELETED, updated=timezone.now())
