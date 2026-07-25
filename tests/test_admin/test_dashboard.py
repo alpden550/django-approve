@@ -174,6 +174,115 @@ class TestPendingByAge:
 
 
 @pytest.mark.django_db
+class TestOldest:
+    def test_reports_the_age_of_the_longest_waiting_request(self, dashboard):
+        backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=9, hours=2))
+        backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=1))
+
+        assert dashboard.oldest()["days"] == 9
+
+    def test_is_none_on_an_empty_queue(self, dashboard):
+        assert dashboard.oldest() is None
+
+    def test_ignores_terminal_requests(self, dashboard):
+        decided = backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=40))
+        decided.status = S.APPROVED
+        decided.save(update_fields=["status"])
+
+        assert dashboard.oldest() is None
+
+
+@pytest.mark.django_db
+class TestNeedsAttention:
+    def test_lists_only_requests_past_the_last_bucket(self, dashboard):
+        old = backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=9))
+        backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=2))
+
+        rows = dashboard.needs_attention()
+
+        assert [row["pk"] for row in rows] == [old.pk]
+
+    def test_orders_oldest_first_and_caps_the_list(self, dashboard):
+        now = timezone.now()
+        for age in range(10, 10 + QueueDashboard.ATTENTION_ROWS + 3):
+            backdate(request_by(mixer.blend("auth.User")), now - timedelta(days=age))
+
+        rows = dashboard.needs_attention()
+
+        assert len(rows) == QueueDashboard.ATTENTION_ROWS
+        assert [row["days"] for row in rows] == sorted((row["days"] for row in rows), reverse=True)
+
+    def test_rows_carry_a_link_and_the_current_holder(self, dashboard):
+        holder = mixer.blend("auth.User")
+        old = backdate(claimed_by(holder), timezone.now() - timedelta(days=9))
+
+        (row,) = dashboard.needs_attention()
+
+        assert row["url"] == reverse("admin:django_approve_changerequestfield_change", args=[old.pk])
+        assert row["assignee"] == str(holder)
+
+    def test_unclaimed_row_says_so(self, dashboard):
+        backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=9))
+
+        (row,) = dashboard.needs_attention()
+
+        assert row["assignee"] == QueueDashboard.UNCLAIMED_LABEL
+
+
+@pytest.mark.django_db
+class TestArrivals:
+    def test_counts_one_bar_per_day_in_the_window(self, dashboard):
+        arrivals = dashboard.arrivals()
+
+        assert len(arrivals["bars"]) == QueueDashboard.ARRIVAL_DAYS
+
+    def test_places_requests_on_the_day_they_arrived(self, dashboard):
+        now = timezone.now()
+        backdate(request_by(mixer.blend("auth.User")), now - timedelta(days=1))
+        backdate(request_by(mixer.blend("auth.User")), now - timedelta(days=1))
+        backdate(request_by(mixer.blend("auth.User")), now)
+
+        counts = [bar["count"] for bar in dashboard.arrivals()["bars"]]
+
+        assert counts[-1] == 1
+        assert counts[-2] == 2
+
+    def test_counts_every_request_not_only_pending(self, dashboard):
+        decided = request_by(mixer.blend("auth.User"))
+        decided.status = S.APPROVED
+        decided.save(update_fields=["status"])
+
+        assert dashboard.arrivals()["bars"][-1]["count"] == 1
+
+    def test_bars_are_scaled_against_the_busiest_day(self, dashboard):
+        now = timezone.now()
+        for _ in range(4):
+            backdate(request_by(mixer.blend("auth.User")), now - timedelta(days=1))
+        backdate(request_by(mixer.blend("auth.User")), now)
+
+        arrivals = dashboard.arrivals()
+
+        assert arrivals["peak"] == 4
+        assert arrivals["bars"][-2]["height"] == 100
+        assert arrivals["bars"][-1]["height"] == 25
+
+    def test_the_busiest_day_is_flagged_for_a_direct_label(self, dashboard):
+        backdate(request_by(mixer.blend("auth.User")), timezone.now())
+
+        flagged = [bar["is_peak"] for bar in dashboard.arrivals()["bars"]]
+
+        assert flagged.count(True) == 1
+        assert flagged[-1] is True
+
+    def test_an_empty_window_reports_no_peak_and_flat_bars(self, dashboard):
+        arrivals = dashboard.arrivals()
+
+        assert arrivals["peak"] == 0
+        assert {bar["height"] for bar in arrivals["bars"]} == {0.0}
+        assert not any(bar["is_peak"] for bar in arrivals["bars"])
+
+
+@pytest.mark.django_db
 class TestDashboardView:
     URL = "/admin/django_approve/changerequestfield/dashboard/"
 
@@ -199,15 +308,43 @@ class TestDashboardView:
 
         assert response.status_code == HTTPStatus.FOUND
 
-    def test_tiles_report_the_queue(self, client):
+    def test_the_hero_leads_with_the_whole_queue(self, client):
         me = reviewer()
         claimed_by(me)
         request_by(mixer.blend("auth.User"))
         client.force_login(me)
 
-        tiles = client.get(self.URL).context["tiles"]
+        context = client.get(self.URL).context
 
-        assert [tile["count"] for tile in tiles] == [2, 1, 1]
+        assert context["total"]["count"] == 2
+        assert [tile["count"] for tile in context["tiles"]] == [1, 1]
+
+    def test_the_oldest_request_is_reported(self, client):
+        me = reviewer()
+        backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=9))
+        client.force_login(me)
+
+        assert client.get(self.URL).context["oldest"]["days"] == 9
+
+    def test_stale_requests_are_called_out_with_links(self, client):
+        me = reviewer()
+        old = backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=9))
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert "Needs attention" in content
+        assert reverse("admin:django_approve_changerequestfield_change", args=[old.pk]) in content
+
+    def test_the_arrivals_chart_labels_every_bar(self, client):
+        me = reviewer()
+        request_by(mixer.blend("auth.User"))
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert content.count("dja-queue-trend__bar") == QueueDashboard.ARRIVAL_DAYS
+        assert f"{timezone.localdate():%-d %b}: 1" in content
 
     def test_rows_link_into_the_changelist_with_filters(self, client):
         me = reviewer()

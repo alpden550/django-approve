@@ -1,10 +1,12 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AbstractBaseUser
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Count, Q, QuerySet
+from django.db.models.functions import TruncDate
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import urlencode
 
@@ -26,6 +28,8 @@ class QueueDashboard:
         ("Over 7 days", None),
     )
     TOP_ROWS = 8
+    ATTENTION_ROWS = 5
+    ARRIVAL_DAYS = 14
     TOTAL_LABEL = "In the queue"
     MINE_LABEL = "Mine"
     UNCLAIMED_LABEL = "Unclaimed"
@@ -51,6 +55,47 @@ class QueueDashboard:
             self._row(self.MINE_LABEL, counters["mine"], self.query(assignee__id__exact=self.user.pk)),
             self._row(self.UNCLAIMED_LABEL, counters["unclaimed"], self.query(assignee__isnull=True)),
         ]
+
+    def oldest(self) -> dict[str, Any] | None:
+        """Age of the request that has waited longest, or `None` when the queue is empty."""
+        created = self.pending().order_by("created").values_list("created", flat=True).first()
+        if created is None:
+            return None
+        return {"days": (timezone.now() - created).days, "query": self.query()}
+
+    def needs_attention(self) -> list[dict[str, Any]]:
+        """The oldest requests past the last age bucket, each linking at its own change form."""
+        cutoff = timezone.now() - timedelta(days=self._attention_after())
+        stale = (
+            self.pending()
+            .filter(created__lt=cutoff)
+            .select_related("content_type", "assignee")
+            .order_by("created")[: self.ATTENTION_ROWS]
+        )
+        return [self._attention_row(change_request) for change_request in stale]
+
+    def arrivals(self) -> dict[str, Any]:
+        """Requests created per day over the trailing window, as column heights.
+
+        Counts every request, not only pending ones: the chart is about inflow, and a
+        request that was already decided still arrived.
+
+        Returns:
+            One bar per day carrying its height as a percentage of the busiest day,
+            plus that peak so the axis can name the scale.
+        """
+        counts = self._arrivals_by_day()
+        peak = max(counts.values(), default=0)
+        bars = [
+            {
+                "date": day,
+                "count": counts.get(day, 0),
+                "height": round(100 * counts.get(day, 0) / peak, 1) if peak else 0.0,
+                "is_peak": bool(peak) and counts.get(day, 0) == peak,
+            }
+            for day in self._window_days()
+        ]
+        return {"bars": bars, "peak": peak, "days": self.ARRIVAL_DAYS}
 
     def by_assignee(self) -> list[dict[str, Any]]:
         counts = self._grouped("assignee_id")
@@ -92,6 +137,37 @@ class QueueDashboard:
     @staticmethod
     def query(**lookups: Any) -> str:
         return urlencode({"status__exact": ApprovalStatusChoices.PENDING, **lookups})
+
+    def _attention_after(self) -> int:
+        """Days after which a request is called out; the lower edge of the last age bucket."""
+        return self.AGE_BUCKETS[-2][1] or 0
+
+    def _attention_row(self, change_request: ChangeRequestField) -> dict[str, Any]:
+        assignee = change_request.assignee
+        return {
+            "pk": change_request.pk,
+            "label": str(change_request),
+            "model": change_request.content_type.name if change_request.content_type else self.UNKNOWN_MODEL_LABEL,
+            "days": (timezone.now() - change_request.created).days,
+            "assignee": str(assignee) if assignee else self.UNCLAIMED_LABEL,
+            "is_unclaimed": assignee is None,
+            "url": reverse("admin:django_approve_changerequestfield_change", args=[change_request.pk]),
+        }
+
+    def _window_days(self) -> list[date]:
+        today = timezone.localdate()
+        return [today - timedelta(days=offset) for offset in reversed(range(self.ARRIVAL_DAYS))]
+
+    def _arrivals_by_day(self) -> dict[date, int]:
+        since = timezone.now() - timedelta(days=self.ARRIVAL_DAYS)
+        rows = (
+            ChangeRequestField.objects.filter(created__gte=since)
+            .order_by()
+            .annotate(day=TruncDate("created"))
+            .values("day")
+            .annotate(total=Count("pk"))
+        )
+        return {row["day"]: row["total"] for row in rows}
 
     def _grouped(self, field: str) -> dict[Any, int]:
         rows = self.pending().order_by().values(field).annotate(total=Count("pk"))
