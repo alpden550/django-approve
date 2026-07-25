@@ -3,7 +3,8 @@ from collections import Counter
 from django.contrib import admin, messages
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import QuerySet, Value
+from django.db.models.functions import Coalesce
 from django.forms import ModelForm
 from django.http import HttpRequest
 from django.template.response import TemplateResponse
@@ -354,9 +355,9 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
                 status=ApprovalStatusChoices.REJECTED,
                 approved_by=request.user,
                 decision_note=note,
+                assignee=Coalesce("assignee", Value(request.user.pk)),
                 updated=timezone.now(),
             )
-            ChangeRequestField.objects.filter(pk__in=unclaimed).update(assignee=request.user)
             for change_request in allowed:
                 change_request.status = ApprovalStatusChoices.REJECTED
                 change_request.approved_by = request.user  # pyrefly: ignore [bad-assignment]
