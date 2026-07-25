@@ -1,4 +1,5 @@
 import pytest
+from django.urls import reverse
 from mixer.backend.django import mixer
 
 from django_approve.middlewares import PendingApprovalsNoticeMiddleware
@@ -22,6 +23,16 @@ class TestPendingApprovalsNoticeMiddleware:
         messages = list(request._messages)
         assert len(messages) == 1
         assert "1 change request" in str(messages[0])
+
+    def test_notice_points_at_the_queue_dashboard(self, middleware):
+        reviewer = approver()
+        pending_request()
+        request = request_as(reviewer, "/admin/")
+
+        middleware(request)
+
+        notice = str(next(iter(request._messages)))
+        assert reverse("admin:django_approve_changerequestfield_dashboard") in notice
 
     def test_no_notice_without_pending_requests(self, middleware):
         reviewer = approver()

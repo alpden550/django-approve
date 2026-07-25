@@ -36,13 +36,12 @@ class PendingApprovalsNoticeMiddleware:
         if not pending:
             return
 
-        url = reverse("admin:django_approve_changerequestfield_changelist")
+        url = reverse("admin:django_approve_changerequestfield_dashboard")
         messages.warning(
             request,
             format_html(
-                'You have {} change request(s) awaiting review. <a href="{}?status__exact={}">Review now</a>.',
+                'You have {} change request(s) awaiting review. <a href="{}">Review now</a>.',
                 pending,
                 url,
-                ApprovalStatusChoices.PENDING,
             ),
         )
