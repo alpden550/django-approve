@@ -210,12 +210,22 @@ class QueueDashboard:
         return self._scaled(rows)
 
     def by_age(self) -> list[dict[str, Any]]:
+        """Age buckets, youngest first, each carrying its step on the ordinal ramp.
+
+        Buckets are ordered, so the bars take one hue in monotone steps rather than the flat
+        series colour the nominal tables use. The row carries the step number, not a colour:
+        picking the hex is the stylesheet's job, and the two themes step the ramp differently.
+        """
         windows = self._age_windows(timezone.now())
         counts = self.pending().aggregate(
             **{f"bucket_{index}": Count("pk", filter=window) for index, (_, window, _) in enumerate(windows)},
         )
         rows = [
-            {**self._row(label, counts[f"bucket_{index}"], query), "is_oldest": index == len(windows) - 1}
+            {
+                **self._row(label, counts[f"bucket_{index}"], query),
+                "is_oldest": index == len(windows) - 1,
+                "ramp": index + 1,
+            }
             for index, (label, _, query) in enumerate(windows)
         ]
         return self._scaled(rows)

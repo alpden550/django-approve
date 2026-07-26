@@ -586,11 +586,11 @@ html[data-theme="dark"] {
   min-width: 2px;
   height: 8px;
   border-radius: 0 4px 4px 0;
-  background: var(--dja-series);
+  background: var(--dja-bar, var(--dja-series));
 }
 
 .dja-queue-row--oldest .dja-queue-bar {
-  background: var(--dja-age-4);
+  background: var(--dja-critical);
 }
 
 .dja-queue-row__flag {

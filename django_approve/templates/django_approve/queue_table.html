@@ -13,7 +13,8 @@
           {% if row.is_oldest %}<span class="dja-queue-row__flag">needs attention</span>{% endif %}
         </th>
         <td class="dja-queue-row__bar">
-          <span class="dja-queue-bar" aria-hidden="true" style="width: {{ row.share|unlocalize }}%"></span>
+          <span class="dja-queue-bar" aria-hidden="true"
+                style="width: {{ row.share|unlocalize }}%{% if row.ramp %}; --dja-bar: var(--dja-age-{{ row.ramp }}){% endif %}"></span>
         </td>
         <td class="dja-queue-row__count">{{ row.count }}</td>
       </tr>

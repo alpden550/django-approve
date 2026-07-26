@@ -155,6 +155,16 @@ class TestPendingByAge:
         assert rows[-1]["is_oldest"] is True
         assert not any(row["is_oldest"] for row in rows[:-1])
 
+    def test_rows_carry_their_ordinal_step(self, dashboard):
+        rows = dashboard.by_age()
+
+        assert [row["ramp"] for row in rows] == list(range(1, len(AGE_LABELS) + 1))
+
+    def test_other_tables_have_no_ordinal_step(self, dashboard):
+        request_by(mixer.blend("auth.User"))
+
+        assert "ramp" not in dashboard.by_assignee()[0]
+
     def test_rows_carry_the_created_window(self, dashboard):
         rows = dashboard.by_age()
 
