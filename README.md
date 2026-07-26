@@ -224,19 +224,31 @@ nothing is applied.
 
 A read-only overview of the pending queue, reachable from the **Queue dashboard**
 button on the change-request changelist and from the admin-index banner. Needs the
-same view permission as the changelist; no setting, no migration.
+same view permission as the changelist; no setting.
 
-- **waiting for review** — the headline count, with **Mine**, **Unclaimed** and
-  the age of the **Oldest** request beside it. Overlapping slices, not a
-  partition — the rest of the queue sits with other reviewers.
+- **waiting for review** — the headline count, carrying the change against the
+  previous 7 days and a bar splitting the queue into **Mine**, **Unclaimed** and
+  everyone else. A growing queue reads as bad news, so the delta's colours are the
+  reverse of the finance convention.
+- **Mine / Unclaimed / Oldest** — the same slices as tiles; overlapping views of
+  the queue, not a partition.
 - **Arrivals per day** — requests filed on each of the last 14 days, as columns;
-  the peak is labelled, the rest show their number on hover.
-- **Needs attention** — up to five oldest requests past the last age bucket,
-  each linking to its own change form.
+  the peak is labelled, the rest show their number on hover. Underneath, how many
+  requests were **closed** over the same window and the median time to decide.
+  Only `approved` and `rejected` count as closed: `cancelled` and `deleted` are
+  the author backing out, not a reviewer's decision.
+- **Needs attention** — up to five oldest requests past the last age bucket, each
+  linking to its own change form. **My queue** sits beside it with the requests
+  locked to you.
 - **By reviewer / By target model / By age** — slice tables; every row links to
   the changelist filtered to that slice. Reviewer and model tables fold the tail
   into one row and pin `Unclaimed`; age buckets do not overlap (under 1 day, 1–3,
-  3–7, over 7).
+  3–7, over 7) and are shaded along one ramp, so the order is visible in the colour.
+
+The page ships its own palette in `--dja-*` custom properties, each falling back to
+an admin variable, so third-party admin themes keep working. Status is never carried
+by colour alone — every flagged row also says so in words. Throughput needs an index
+on `updated`, added in migration `0006`.
 
 Numbers count the **whole queue**, not the current filter — unlike the sidebar's
 facet counts, which are computed from the filtered queryset. The dashboard
