@@ -220,6 +220,29 @@ nothing is applied.
   actions set and drop the claim by hand; **Release selected** only drops your
   own claims unless you are a superuser.
 
+## Queue dashboard
+
+A read-only overview of the pending queue, reachable from the **Queue dashboard**
+button on the change-request changelist and from the admin-index banner. Needs the
+same view permission as the changelist; no setting, no migration.
+
+- **waiting for review** — the headline count, with **Mine**, **Unclaimed** and
+  the age of the **Oldest** request beside it. Overlapping slices, not a
+  partition — the rest of the queue sits with other reviewers.
+- **Arrivals per day** — requests filed on each of the last 14 days, as columns;
+  the peak is labelled, the rest show their number on hover.
+- **Needs attention** — up to five oldest requests past the last age bucket,
+  each linking to its own change form.
+- **By reviewer / By target model / By age** — slice tables; every row links to
+  the changelist filtered to that slice. Reviewer and model tables fold the tail
+  into one row and pin `Unclaimed`; age buckets do not overlap (under 1 day, 1–3,
+  3–7, over 7).
+
+Numbers count the **whole queue**, not the current filter — unlike the sidebar's
+facet counts, which are computed from the filtered queryset. The dashboard
+decides nothing: claim, release, approve and reject stay in the changelist and
+the change form.
+
 ## Settings
 
 All settings are optional; defaults are shown.
