@@ -54,6 +54,9 @@ class ChangeRequestField(models.Model):
         verbose_name = "change request field"
         verbose_name_plural = "change request fields"
         ordering = ("-created",)
+        indexes = [  # noqa: RUF012
+            models.Index(fields=("updated",), name="dja_changerequest_updated_idx"),
+        ]
         constraints = [  # noqa: RUF012
             models.UniqueConstraint(
                 fields=("content_type", "object_id", "field_name"),
