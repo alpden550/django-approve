@@ -15,30 +15,55 @@
 
 {% block content %}
   <div class="dja-queue">
-    <section class="dja-queue-hero">
-      <a class="dja-queue-hero__figure" href="{{ changelist_url }}?{{ total.query }}">
-        <span class="dja-queue-hero__count">{{ total.count }}</span>
-        <span class="dja-queue-hero__label">waiting for review</span>
-      </a>
+    <section class="dja-queue-tier dja-queue-tier--kpi">
+      <div class="dja-card dja-card--hero">
+        <p class="dja-queue-hero__headline">
+          <a class="dja-queue-hero__count" href="{{ changelist_url }}?{{ total.query }}">{{ total.count }}</a>
+          {% if trend %}
+            <span class="dja-queue-delta dja-queue-delta--{{ trend.tone }}">
+              {% if trend.percent > 0 %}&uarr;{% elif trend.percent < 0 %}&darr;{% else %}&ndash;{% endif %}
+              {{ trend.percent }}%
+              <span class="dja-queue-delta__note">vs previous {{ trend_days }} days</span>
+            </span>
+          {% endif %}
+        </p>
+        <p class="dja-queue-hero__label">waiting for review</p>
 
-      <ul class="dja-queue-stats">
-        {% for tile in tiles %}
-          <li class="dja-queue-stat">
-            <a href="{{ changelist_url }}?{{ tile.query }}">
-              <span class="dja-queue-stat__label">{{ tile.label }}</span>
-              <span class="dja-queue-stat__value">{{ tile.count }}</span>
-            </a>
-          </li>
-        {% endfor %}
-        <li class="dja-queue-stat">
-          <span class="dja-queue-stat__label">Oldest</span>
-          <span class="dja-queue-stat__value">
-            {% if oldest %}{{ oldest.days }}<span class="dja-queue-stat__unit">d</span>{% else %}&mdash;{% endif %}
+        {% if composition %}
+          <span class="dja-queue-mix">
+            {% for segment in composition %}
+              <span class="dja-queue-mix__segment dja-queue-mix__segment--{{ segment.slot }}"
+                    style="width: {{ segment.share|unlocalize }}%"></span>
+            {% endfor %}
           </span>
-        </li>
-      </ul>
+          <ul class="dja-queue-mix__legend">
+            {% for segment in composition %}
+              <li class="dja-queue-mix__key dja-queue-mix__key--{{ segment.slot }}">
+                {% if segment.query %}
+                  <a href="{{ changelist_url }}?{{ segment.query }}">{{ segment.label }} {{ segment.count }}</a>
+                {% else %}
+                  {{ segment.label }} {{ segment.count }}
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </div>
 
-      <figure class="dja-queue-trend">
+      {% for tile in tiles %}
+        <a class="dja-card dja-card--stat" href="{{ changelist_url }}?{{ tile.query }}">
+          <span class="dja-queue-stat__label">{{ tile.label }}</span>
+          <span class="dja-queue-stat__value">{{ tile.count }}</span>
+        </a>
+      {% endfor %}
+      <div class="dja-card dja-card--stat">
+        <span class="dja-queue-stat__label">Oldest</span>
+        <span class="dja-queue-stat__value">
+          {% if oldest %}{{ oldest.days }}<span class="dja-queue-stat__unit">d</span>{% else %}&mdash;{% endif %}
+        </span>
+      </div>
+
+      <figure class="dja-card dja-card--trend dja-queue-trend">
         <figcaption>
           Arrivals per day
           <span class="dja-queue-trend__scale">peak {{ arrivals.peak }}</span>
@@ -62,34 +87,39 @@
             <li>{{ bar.date|date:"j M" }}: {{ bar.count }}</li>
           {% endfor %}
         </ol>
+        <p class="dja-queue-trend__throughput">
+          Closed <strong>{{ throughput.closed }}</strong>
+          {% if throughput.median_days is not None %}
+            &middot; median <strong>{{ throughput.median_days|unlocalize }}d</strong> to decide
+          {% endif %}
+        </p>
       </figure>
     </section>
 
     {% if is_empty %}
       <p class="dja-queue-empty">Nothing is waiting for review.</p>
     {% else %}
-      {% if needs_attention %}
-        <section class="dja-queue-attention">
-          <h2>Needs attention <span>waiting over {{ attention_after }} days</span></h2>
-          <ul>
-            {% for row in needs_attention %}
-              <li>
-                <a href="{{ row.url }}">
-                  <span class="dja-queue-attention__age">{{ row.days }}d</span>
-                  <span class="dja-queue-attention__label">{{ row.label }}</span>
-                  <span class="dja-queue-attention__model">{{ row.model }}</span>
-                  <span class="dja-queue-attention__holder{% if row.is_unclaimed %} dja-queue-attention__holder--unclaimed{% endif %}">{{ row.assignee }}</span>
-                </a>
-              </li>
-            {% endfor %}
-          </ul>
+      {% if needs_attention or mine %}
+        <section class="dja-queue-tier dja-queue-tier--work">
+          {% if needs_attention %}
+            {% include "django_approve/queue_request_list.html" with heading="Needs attention" note=attention_note rows=needs_attention is_stale=True %}
+          {% endif %}
+          {% if mine %}
+            {% include "django_approve/queue_request_list.html" with heading="My queue" note="locked to me" rows=mine is_stale=False %}
+          {% endif %}
         </section>
       {% endif %}
 
-      <div class="dja-queue-tables">
-        {% include "django_approve/queue_table.html" with caption="By reviewer" rows=by_assignee %}
-        {% include "django_approve/queue_table.html" with caption="By target model" rows=by_target_model %}
-        {% include "django_approve/queue_table.html" with caption="By age" rows=by_age %}
+      <div class="dja-queue-tier dja-queue-tier--slices">
+        <div class="dja-card">
+          {% include "django_approve/queue_table.html" with caption="By reviewer" rows=by_assignee %}
+        </div>
+        <div class="dja-card">
+          {% include "django_approve/queue_table.html" with caption="By target model" rows=by_target_model %}
+        </div>
+        <div class="dja-card">
+          {% include "django_approve/queue_table.html" with caption="By age" rows=by_age %}
+        </div>
       </div>
       <p class="dja-queue-note">Counted across the whole queue, not the current changelist filter.</p>
     {% endif %}
