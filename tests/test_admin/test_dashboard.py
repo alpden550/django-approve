@@ -530,6 +530,88 @@ class TestDashboardView:
         assert response.context["is_empty"] is True
         assert "Nothing is waiting for review." in response.content.decode()
 
+    def test_the_hero_carries_the_queue_composition(self, client):
+        me = reviewer()
+        claimed_by(me)
+        request_by(mixer.blend("auth.User"))
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert "dja-queue-mix__segment--mine" in content
+        assert "dja-queue-mix__segment--unclaimed" in content
+        assert "dja-queue-mix__segment--others" not in content
+
+    def test_a_growing_queue_wears_the_bad_tone(self, client):
+        me = reviewer()
+        now = timezone.now()
+        backdate(request_by(mixer.blend("auth.User")), now - timedelta(days=10))
+        backdate(request_by(mixer.blend("auth.User")), now - timedelta(days=1))
+        backdate(request_by(mixer.blend("auth.User")), now - timedelta(days=1))
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert "dja-queue-delta--bad" in content
+        assert "100%" in content
+
+    def test_the_delta_is_hidden_without_a_baseline(self, client):
+        me = reviewer()
+        request_by(mixer.blend("auth.User"))
+        client.force_login(me)
+
+        response = client.get(self.URL)
+
+        assert response.context["trend"] is None
+        assert "dja-queue-delta" not in response.content.decode()
+
+    def test_my_queue_lists_the_requests_locked_to_me(self, client):
+        me = reviewer()
+        mine = claimed_by(me)
+        claimed_by(mixer.blend("auth.User"))
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert "My queue" in content
+        assert content.count(reverse("admin:django_approve_changerequestfield_change", args=[mine.pk])) == 1
+
+    def test_my_queue_is_hidden_when_nothing_is_locked_to_me(self, client):
+        me = reviewer()
+        request_by(mixer.blend("auth.User"))
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert "My queue" not in content
+
+    def test_throughput_reports_the_closed_window(self, client):
+        me = reviewer()
+        closed_at = timezone.now() - timedelta(days=1)
+        decided(
+            request_by(mixer.blend("auth.User")),
+            S.APPROVED,
+            created=closed_at - timedelta(days=2),
+            updated=closed_at,
+        )
+        request_by(mixer.blend("auth.User"))
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert "Closed <strong>1</strong>" in content
+        assert "2.0d" in content
+
+    def test_age_bars_carry_their_ordinal_step(self, client):
+        me = reviewer()
+        backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(hours=2))
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert "--dja-bar: var(--dja-age-1)" in content
+        assert "--dja-bar: var(--dja-age-4)" in content
+
     def test_changelist_offers_a_link_to_the_dashboard(self, client):
         client.force_login(reviewer())
 
