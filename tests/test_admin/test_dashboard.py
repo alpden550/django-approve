@@ -13,6 +13,7 @@ from tests.models import Sample, Widget
 from tests.test_admin.test_helpers import (
     backdate,
     claimed_by,
+    decided,
     pending_create,
     request_by,
     reviewer,
@@ -280,6 +281,152 @@ class TestArrivals:
         assert arrivals["peak"] == 0
         assert {bar["height"] for bar in arrivals["bars"]} == {0.0}
         assert not any(bar["is_peak"] for bar in arrivals["bars"])
+
+
+@pytest.mark.django_db
+class TestComposition:
+    def test_segments_sum_to_the_total(self):
+        me = mixer.blend("auth.User")
+        claimed_by(me)
+        claimed_by(mixer.blend("auth.User"))
+        request_by(mixer.blend("auth.User"))
+
+        segments = QueueDashboard(me).composition()
+
+        assert [(segment["slot"], segment["count"]) for segment in segments] == [
+            ("mine", 1),
+            ("unclaimed", 1),
+            ("others", 1),
+        ]
+        assert sum(segment["share"] for segment in segments) == 100
+
+    def test_empty_segments_are_omitted(self):
+        me = mixer.blend("auth.User")
+        request_by(mixer.blend("auth.User"))
+
+        segments = QueueDashboard(me).composition()
+
+        assert [segment["slot"] for segment in segments] == ["unclaimed"]
+
+    def test_an_empty_queue_has_no_segments(self, dashboard):
+        assert dashboard.composition() == []
+
+
+@pytest.mark.django_db
+class TestTrend:
+    def _arrivals(self, count, days_ago):
+        for _ in range(count):
+            backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=days_ago))
+
+    def test_reports_growth_between_the_two_halves(self, dashboard):
+        self._arrivals(2, days_ago=10)
+        self._arrivals(3, days_ago=1)
+
+        trend = dashboard.trend()
+
+        assert trend["previous"] == 2
+        assert trend["current"] == 3
+        assert trend["percent"] == 50
+
+    def test_a_shrinking_queue_reports_a_negative_percent(self, dashboard):
+        self._arrivals(4, days_ago=10)
+        self._arrivals(1, days_ago=1)
+
+        assert dashboard.trend()["percent"] == -75
+
+    def test_growth_is_marked_bad(self, dashboard):
+        self._arrivals(2, days_ago=10)
+        self._arrivals(3, days_ago=1)
+
+        assert dashboard.trend()["tone"] == "bad"
+
+    def test_decline_is_marked_good(self, dashboard):
+        self._arrivals(4, days_ago=10)
+        self._arrivals(1, days_ago=1)
+
+        assert dashboard.trend()["tone"] == "good"
+
+    def test_an_unchanged_window_is_flat(self, dashboard):
+        self._arrivals(2, days_ago=10)
+        self._arrivals(2, days_ago=1)
+
+        trend = dashboard.trend()
+
+        assert trend["percent"] == 0
+        assert trend["tone"] == "flat"
+
+    def test_is_absent_without_a_baseline(self, dashboard):
+        self._arrivals(3, days_ago=1)
+
+        assert dashboard.trend() is None
+
+
+@pytest.mark.django_db
+class TestMine:
+    def test_lists_only_my_pending_requests(self):
+        me = mixer.blend("auth.User")
+        claimed_by(me)
+        claimed_by(mixer.blend("auth.User"))
+        request_by(mixer.blend("auth.User"))
+
+        assert len(QueueDashboard(me).mine()) == 1
+
+    def test_skips_requests_i_already_decided(self):
+        me = mixer.blend("auth.User")
+        closed = claimed_by(me)
+        closed.status = S.APPROVED
+        closed.save(update_fields=["status"])
+
+        assert QueueDashboard(me).mine() == []
+
+    def test_shows_the_oldest_first_and_caps_rows(self):
+        me = mixer.blend("auth.User")
+        now = timezone.now()
+        for offset in range(QueueDashboard.MINE_ROWS + 2):
+            backdate(claimed_by(me), now - timedelta(days=offset))
+
+        rows = QueueDashboard(me).mine()
+
+        assert len(rows) == QueueDashboard.MINE_ROWS
+        assert [row["days"] for row in rows] == sorted((row["days"] for row in rows), reverse=True)
+
+
+@pytest.mark.django_db
+class TestThroughput:
+    def _closed(self, status, waited_days, closed_days_ago=1):
+        closed_at = timezone.now() - timedelta(days=closed_days_ago)
+        return decided(
+            request_by(mixer.blend("auth.User")),
+            status,
+            created=closed_at - timedelta(days=waited_days),
+            updated=closed_at,
+        )
+
+    def test_counts_only_approved_and_rejected(self, dashboard):
+        self._closed(S.APPROVED, waited_days=1)
+        self._closed(S.REJECTED, waited_days=1)
+        self._closed(S.CANCELLED, waited_days=1)
+        self._closed(S.DELETED, waited_days=1)
+
+        assert dashboard.throughput()["closed"] == 2
+
+    def test_ignores_decisions_outside_the_window(self, dashboard):
+        self._closed(S.APPROVED, waited_days=1, closed_days_ago=QueueDashboard.ARRIVAL_DAYS + 1)
+
+        assert dashboard.throughput()["closed"] == 0
+
+    def test_median_is_the_middle_decision_time(self, dashboard):
+        self._closed(S.APPROVED, waited_days=1)
+        self._closed(S.APPROVED, waited_days=4)
+        self._closed(S.REJECTED, waited_days=10)
+
+        assert dashboard.throughput()["median_days"] == 4.0
+
+    def test_an_empty_window_reports_no_median(self, dashboard):
+        throughput = dashboard.throughput()
+
+        assert throughput["closed"] == 0
+        assert throughput["median_days"] is None
 
 
 @pytest.mark.django_db

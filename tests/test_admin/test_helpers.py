@@ -64,6 +64,16 @@ def backdate(change_request, moment):
     return change_request
 
 
+def decided(change_request, status, created, updated):
+    """Close a request at a chosen moment; `auto_now` would otherwise overwrite `updated`."""
+    ChangeRequestField.objects.filter(pk=change_request.pk).update(
+        status=status,
+        created=created,
+        updated=updated,
+    )
+    return change_request
+
+
 def status_choices(change_admin, request, change_request):
     form_class = change_admin.get_form(request, obj=change_request)
     form = form_class(instance=change_request)

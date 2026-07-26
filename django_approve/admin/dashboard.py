@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from statistics import median
 from typing import Any
 
 from django.contrib.auth import get_user_model
@@ -29,7 +30,10 @@ class QueueDashboard:
     )
     TOP_ROWS = 8
     ATTENTION_ROWS = 5
+    MINE_ROWS = 5
     ARRIVAL_DAYS = 14
+    TREND_DAYS = 7
+    CLOSED_STATUSES = (ApprovalStatusChoices.APPROVED, ApprovalStatusChoices.REJECTED)
     TOTAL_LABEL = "In the queue"
     MINE_LABEL = "Mine"
     UNCLAIMED_LABEL = "Unclaimed"
@@ -56,6 +60,58 @@ class QueueDashboard:
             self._row(self.UNCLAIMED_LABEL, counters["unclaimed"], self.query(assignee__isnull=True)),
         ]
 
+    def composition(self) -> list[dict[str, Any]]:
+        """The queue split into mine, unclaimed and everyone else, as one stacked bar.
+
+        Reuses the counters the headline tiles already ran, so the bar costs no extra query.
+        Empty slots are dropped rather than rendered as zero-width segments.
+
+        Returns:
+            One segment per non-empty slot, carrying its CSS slot name and its percentage
+            of the queue total alongside the usual label, count and querystring.
+        """
+        counters = self.counters()
+        total = counters["total"]
+        if not total:
+            return []
+
+        slots = [
+            ("mine", self.MINE_LABEL, counters["mine"], self.query(assignee__id__exact=self.user.pk)),
+            ("unclaimed", self.UNCLAIMED_LABEL, counters["unclaimed"], self.query(assignee__isnull=True)),
+            ("others", self.REST_REVIEWERS_LABEL, total - counters["mine"] - counters["unclaimed"], ""),
+        ]
+        filled = [slot for slot in slots if slot[2]]
+        shares: list[float] = [round(100 * count / total, 1) for _, _, count, _ in filled]
+        shares[-1] = round(100 - sum(shares[:-1]), 1)
+        return [
+            {**self._row(label, count, query), "slot": slot, "share": share}
+            for (slot, label, count, query), share in zip(filled, shares, strict=True)
+        ]
+
+    def trend(self) -> dict[str, Any] | None:
+        """Arrivals over the last `TREND_DAYS` against the `TREND_DAYS` before them.
+
+        A growing queue is bad news, so the tone is inverted from the finance convention.
+
+        Returns:
+            The two half-window totals, the signed change in percent and the tone the
+            delta wears; `None` when the earlier half is empty and no ratio exists.
+        """
+        counts = self._arrivals_by_day()
+        days = self._window_days()
+        previous = sum(counts.get(day, 0) for day in days[: -self.TREND_DAYS])
+        if not previous:
+            return None
+
+        current = sum(counts.get(day, 0) for day in days[-self.TREND_DAYS :])
+        percent = round(100 * (current - previous) / previous)
+        return {
+            "previous": previous,
+            "current": current,
+            "percent": percent,
+            "tone": "flat" if percent == 0 else "bad" if percent > 0 else "good",
+        }
+
     def oldest(self) -> dict[str, Any] | None:
         """Age of the request that has waited longest, or `None` when the queue is empty."""
         created = self.pending().order_by("created").values_list("created", flat=True).first()
@@ -65,7 +121,7 @@ class QueueDashboard:
 
     def needs_attention(self) -> list[dict[str, Any]]:
         """The oldest requests past the last age bucket, each linking at its own change form."""
-        cutoff = timezone.now() - timedelta(days=self._attention_after())
+        cutoff = timezone.now() - timedelta(days=self.attention_after())
         stale = (
             self.pending()
             .filter(created__lt=cutoff)
@@ -73,6 +129,40 @@ class QueueDashboard:
             .order_by("created")[: self.ATTENTION_ROWS]
         )
         return [self._attention_row(change_request) for change_request in stale]
+
+    def mine(self) -> list[dict[str, Any]]:
+        """The requests locked to this reviewer, oldest first."""
+        rows = (
+            self.pending()
+            .filter(assignee=self.user)
+            .select_related("content_type", "assignee")
+            .order_by("created")[: self.MINE_ROWS]
+        )
+        return [self._attention_row(change_request) for change_request in rows]
+
+    def throughput(self) -> dict[str, Any]:
+        """Decisions taken over the trailing window and how long they took.
+
+        Only `approved` and `rejected` count: `cancelled` and `deleted` are the author
+        backing out, and counting them would inflate the metric.
+
+        The median is computed in Python rather than in SQL — `Percentile` is Postgres-only
+        and the package has to run on SQLite too. The window bounds the row count.
+
+        Returns:
+            How many requests were closed and the median wait in days, or `None` for the
+            median when nothing closed.
+        """
+        since = timezone.now() - timedelta(days=self.ARRIVAL_DAYS)
+        closed = ChangeRequestField.objects.filter(
+            status__in=self.CLOSED_STATUSES,
+            updated__gte=since,
+        ).values_list("created", "updated")
+
+        waits = sorted((updated - created).total_seconds() for created, updated in closed)
+        if not waits:
+            return {"closed": 0, "median_days": None}
+        return {"closed": len(waits), "median_days": round(median(waits) / 86400, 1)}
 
     def arrivals(self) -> dict[str, Any]:
         """Requests created per day over the trailing window, as column heights.
@@ -138,7 +228,7 @@ class QueueDashboard:
     def query(**lookups: Any) -> str:
         return urlencode({"status__exact": ApprovalStatusChoices.PENDING, **lookups})
 
-    def _attention_after(self) -> int:
+    def attention_after(self) -> int:
         """Days after which a request is called out; the lower edge of the last age bucket."""
         return self.AGE_BUCKETS[-2][1] or 0
 
