@@ -11,9 +11,9 @@
 [![Django](https://img.shields.io/badge/django-5.2%2B-092e20.svg)](https://www.djangoproject.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-![A pending field update shown to the reviewer as a current → requested diff](docs/screenshots/change_request.png)
+![Seven tracked fields waiting for approval on a change form, each shown as a current → requested diff, with the fields themselves locked below](docs/screenshots/pending_approval.png)
 
-*An edit to a tracked field never lands directly — it waits here for a second person to approve or reject it.*
+*Edits to tracked fields never land directly: they queue up as `current → requested` diffs, the fields stay locked, and the object can't be deleted until a second person decides on each one.*
 
 ## How it works
 
