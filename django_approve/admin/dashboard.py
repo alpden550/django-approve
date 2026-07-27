@@ -50,6 +50,32 @@ class QueueDashboard:
     def __init__(self, user: AbstractBaseUser) -> None:
         self.user = user
 
+    def context(self) -> dict[str, Any]:
+        """Every block the page renders, in one call.
+
+        The shape of the page lives here rather than in the admin: which tile leads, how the
+        stale-request note is worded and what counts as an empty queue all follow from the
+        numbers, and a subclass that moves the age boundaries moves the note with them.
+        """
+        total, *tiles = self.tiles()
+        return {
+            "total": total,
+            "tiles": tiles,
+            "is_empty": not total["count"],
+            "composition": self.composition(),
+            "trend": self.trend(),
+            "trend_days": self.TREND_DAYS,
+            "oldest": self.oldest(),
+            "arrivals": self.arrivals(),
+            "needs_attention": self.needs_attention(),
+            "attention_note": f"waiting over {self.attention_after()} days",
+            "mine": self.mine(),
+            "throughput": self.throughput(),
+            "by_assignee": self.by_assignee(),
+            "by_target_model": self.by_target_model(),
+            "by_age": self.by_age(),
+        }
+
     @cached_property
     def counters(self) -> dict[str, int]:
         """The headline numbers in one aggregate; cached, the tiles and the bar share it."""

@@ -102,27 +102,12 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
 
     def _dashboard_context(self, request: HttpRequest) -> dict[str, object]:
         dashboard = self.dashboard_class(request.user)  # pyrefly: ignore [bad-argument-type]
-        total, *tiles = dashboard.tiles()
         return {
             **self.admin_site.each_context(request),
             "title": "Review queue",
             "opts": self.opts,
-            "total": total,
-            "tiles": tiles,
-            "composition": dashboard.composition(),
-            "trend": dashboard.trend(),
-            "trend_days": dashboard.TREND_DAYS,
-            "oldest": dashboard.oldest(),
-            "is_empty": not total["count"],
-            "arrivals": dashboard.arrivals(),
-            "needs_attention": dashboard.needs_attention(),
-            "attention_note": f"waiting over {dashboard.attention_after()} days",
-            "mine": dashboard.mine(),
-            "throughput": dashboard.throughput(),
-            "by_assignee": dashboard.by_assignee(),
-            "by_target_model": dashboard.by_target_model(),
-            "by_age": dashboard.by_age(),
             "changelist_url": reverse("admin:django_approve_changerequestfield_changelist"),
+            **dashboard.context(),
         }
 
     def get_fieldsets(self, request, obj=None):

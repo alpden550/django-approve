@@ -564,6 +564,62 @@ class TestThroughput:
 
 
 @pytest.mark.django_db
+class TestContext:
+    BLOCKS = frozenset(
+        {
+            "total",
+            "tiles",
+            "is_empty",
+            "composition",
+            "trend",
+            "trend_days",
+            "oldest",
+            "arrivals",
+            "needs_attention",
+            "attention_note",
+            "mine",
+            "throughput",
+            "by_assignee",
+            "by_target_model",
+            "by_age",
+        }
+    )
+
+    def test_carries_every_block_the_template_renders(self, dashboard):
+        assert set(dashboard.context()) == self.BLOCKS
+
+    def test_the_headline_number_is_split_off_from_the_secondary_tiles(self):
+        me = mixer.blend("auth.User")
+        claimed_by(me)
+        request_by(mixer.blend("auth.User"))
+
+        context = QueueDashboard(me).context()
+
+        assert context["total"]["label"] == QueueDashboard.TOTAL_LABEL
+        assert [tile["label"] for tile in context["tiles"]] == [
+            QueueDashboard.MINE_LABEL,
+            QueueDashboard.UNCLAIMED_LABEL,
+        ]
+
+    def test_an_empty_queue_is_flagged_for_the_template(self, dashboard):
+        assert dashboard.context()["is_empty"] is True
+
+    def test_a_queue_with_anything_in_it_is_not_flagged(self, dashboard):
+        request_by(mixer.blend("auth.User"))
+
+        assert dashboard.context()["is_empty"] is False
+
+    def test_the_attention_note_names_the_bucket_edge_it_calls_out(self, dashboard):
+        assert dashboard.context()["attention_note"] == "waiting over 7 days"
+
+    def test_a_subclass_moving_the_buckets_moves_the_note(self):
+        class Fortnightly(QueueDashboard):
+            AGE_BUCKETS = (("Under 14 days", 14), ("Over 14 days", None))
+
+        assert Fortnightly(mixer.blend("auth.User")).context()["attention_note"] == "waiting over 14 days"
+
+
+@pytest.mark.django_db
 class TestDashboardView:
     URL = "/admin/django_approve/changerequestfield/dashboard/"
 
