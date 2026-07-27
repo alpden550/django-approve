@@ -36,7 +36,7 @@ class TestPendingCounters:
         claimed_by(mixer.blend("auth.User"))
         request_by(mixer.blend("auth.User"))
 
-        counters = QueueDashboard(reviewer).counters()
+        counters = QueueDashboard(reviewer).counters
 
         assert counters == {"total": 3, "mine": 1, "unclaimed": 1}
 
@@ -47,9 +47,16 @@ class TestPendingCounters:
         decided.save(update_fields=["status"])
         request_by(mixer.blend("auth.User"))
 
-        counters = QueueDashboard(reviewer).counters()
+        counters = QueueDashboard(reviewer).counters
 
         assert counters == {"total": 1, "mine": 0, "unclaimed": 1}
+
+    def test_the_tiles_and_the_bar_share_one_aggregate(self, dashboard, django_assert_num_queries):
+        request_by(mixer.blend("auth.User"))
+
+        with django_assert_num_queries(1):
+            dashboard.tiles()
+            dashboard.composition()
 
 
 @pytest.mark.django_db

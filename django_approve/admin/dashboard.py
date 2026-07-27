@@ -50,7 +50,9 @@ class QueueDashboard:
     def __init__(self, user: AbstractBaseUser) -> None:
         self.user = user
 
+    @cached_property
     def counters(self) -> dict[str, int]:
+        """The headline numbers in one aggregate; cached, the tiles and the bar share it."""
         return self.pending().aggregate(
             total=Count("pk"),
             mine=Count("pk", filter=Q(assignee_id=self.user.pk)),
@@ -63,7 +65,7 @@ class QueueDashboard:
         Every tile but the total carries its share of the queue: ten unclaimed requests
         read differently out of sixteen than out of six hundred.
         """
-        counters = self.counters()
+        counters = self.counters
         total = counters["total"]
         return [
             {**self._row(self.TOTAL_LABEL, total, self.query()), "note": None},
@@ -80,14 +82,10 @@ class QueueDashboard:
     def composition(self) -> list[dict[str, Any]]:
         """The queue split into mine, unclaimed and everyone else, as one stacked bar.
 
-        Reuses the counters the headline tiles already ran, so the bar costs no extra query.
-        Empty slots are dropped rather than rendered as zero-width segments.
-
-        Returns:
-            One segment per non-empty slot, carrying its CSS slot name and its percentage
-            of the queue total alongside the usual label, count and querystring.
+        Empty slots are dropped rather than rendered as zero-width segments, and the last
+        share absorbs the rounding so the segments always add up to 100%.
         """
-        counters = self.counters()
+        counters = self.counters
         total = counters["total"]
         if not total:
             return []
