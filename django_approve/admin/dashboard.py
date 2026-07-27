@@ -15,6 +15,10 @@ from django.utils.http import urlencode
 from django_approve.cons import ApprovalStatusChoices
 from django_approve.models import ChangeRequestField
 
+MINUTE = 60
+HOUR = 60 * MINUTE
+DAY = 24 * HOUR
+
 
 class QueueDashboard:
     """Aggregates over the pending queue, one instance per rendered page.
@@ -158,9 +162,9 @@ class QueueDashboard:
         differently against five arrivals and against five hundred.
 
         Returns:
-            How many requests were closed, the median wait in days (`None` when nothing
-            closed), how many were withdrawn and what percent of the intake that is
-            (`None` when nothing arrived).
+            How many requests were closed, the median wait already spelled for reading
+            (`None` when nothing closed), how many were withdrawn and what percent of the
+            intake that is (`None` when nothing arrived).
         """
         since = timezone.now() - timedelta(days=self.ARRIVAL_DAYS)
         rows = ChangeRequestField.objects.filter(
@@ -175,10 +179,21 @@ class QueueDashboard:
         intake = sum(self._arrivals_by_day.values())
         return {
             "closed": len(waits),
-            "median_days": round(median(waits) / 86400, 1) if waits else None,
+            "median": self._spell_wait(median(waits)) if waits else None,
             "withdrawn": withdrawn,
             "withdrawn_share": round(100 * withdrawn / intake) if intake else None,
         }
+
+    @staticmethod
+    def _spell_wait(seconds: float) -> str:
+        """Wait in the largest unit that still carries a digit; days alone read as `0.0d`."""
+        if seconds < MINUTE:
+            return "<1m"
+        if seconds < HOUR:
+            return f"{round(seconds / MINUTE)}m"
+        if seconds < DAY:
+            return f"{round(seconds / HOUR)}h"
+        return f"{seconds / DAY:.1f}d"
 
     def arrivals(self) -> dict[str, Any]:
         """Requests created per day over the trailing window, as column heights.

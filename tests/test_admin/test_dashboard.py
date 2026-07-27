@@ -442,13 +442,28 @@ class TestThroughput:
         self._closed(S.APPROVED, waited_days=4)
         self._closed(S.REJECTED, waited_days=10)
 
-        assert dashboard.throughput()["median_days"] == 4.0
+        assert dashboard.throughput()["median"] == "4.0d"
+
+    def test_median_under_a_day_is_reported_in_hours(self, dashboard):
+        self._closed(S.APPROVED, waited_days=5 / 24)
+
+        assert dashboard.throughput()["median"] == "5h"
+
+    def test_median_under_an_hour_is_reported_in_minutes(self, dashboard):
+        self._closed(S.APPROVED, waited_days=20 / 1440)
+
+        assert dashboard.throughput()["median"] == "20m"
+
+    def test_an_instant_decision_is_not_rounded_down_to_nothing(self, dashboard):
+        self._closed(S.APPROVED, waited_days=2 / 86400)
+
+        assert dashboard.throughput()["median"] == "<1m"
 
     def test_an_empty_window_reports_no_median(self, dashboard):
         throughput = dashboard.throughput()
 
         assert throughput["closed"] == 0
-        assert throughput["median_days"] is None
+        assert throughput["median"] is None
 
     def test_withdrawn_counts_only_cancelled(self, dashboard):
         self._closed(S.CANCELLED, waited_days=1)
@@ -470,7 +485,7 @@ class TestThroughput:
 
         throughput = dashboard.throughput()
 
-        assert throughput == {"closed": 1, "median_days": 2.0, "withdrawn": 1, "withdrawn_share": 50}
+        assert throughput == {"closed": 1, "median": "2.0d", "withdrawn": 1, "withdrawn_share": 50}
 
     def test_withdrawn_carries_its_share_of_the_intake(self, dashboard):
         self._closed(S.CANCELLED, waited_days=1)

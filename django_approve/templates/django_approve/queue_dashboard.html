@@ -89,8 +89,8 @@
         </ol>
         <p class="dja-queue-trend__throughput">
           Closed <strong>{{ throughput.closed }}</strong>
-          {% if throughput.median_days is not None %}
-            &middot; median <strong>{{ throughput.median_days|unlocalize }}d</strong> to decide
+          {% if throughput.median %}
+            &middot; median <strong>{{ throughput.median }}</strong> to decide
           {% endif %}
           {% if throughput.withdrawn %}
             <span class="dja-queue-trend__withdrawn">
