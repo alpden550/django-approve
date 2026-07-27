@@ -168,23 +168,11 @@ class QueueDashboard:
     def needs_attention(self) -> list[dict[str, Any]]:
         """The oldest requests past the last age bucket, each linking at its own change form."""
         cutoff = timezone.now() - timedelta(days=self.attention_after())
-        stale = (
-            self.pending()
-            .filter(created__lt=cutoff)
-            .select_related("content_type", "assignee")
-            .order_by("created")[: self.ATTENTION_ROWS]
-        )
-        return [self._attention_row(change_request) for change_request in stale]
+        return self._oldest_pending(Q(created__lt=cutoff), self.ATTENTION_ROWS)
 
     def mine(self) -> list[dict[str, Any]]:
         """The requests locked to this reviewer, oldest first."""
-        rows = (
-            self.pending()
-            .filter(assignee=self.user)
-            .select_related("content_type", "assignee")
-            .order_by("created")[: self.MINE_ROWS]
-        )
-        return [self._attention_row(change_request) for change_request in rows]
+        return self._oldest_pending(Q(assignee=self.user), self.MINE_ROWS)
 
     def throughput(self) -> dict[str, Any]:
         """Decisions taken over the trailing window, how long they took and what was withdrawn.
@@ -316,6 +304,10 @@ class QueueDashboard:
     def attention_after(self) -> int:
         """Days after which a request is called out: the widest edge the age buckets draw."""
         return max((days for _, days in self.AGE_BUCKETS if days is not None), default=0)
+
+    def _oldest_pending(self, within: Q, limit: int) -> list[dict[str, Any]]:
+        rows = self.pending().filter(within).select_related("content_type", "assignee").order_by("created")[:limit]
+        return [self._attention_row(change_request) for change_request in rows]
 
     def _attention_row(self, change_request: ChangeRequestField) -> dict[str, Any]:
         assignee = change_request.assignee
