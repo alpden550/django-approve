@@ -11,6 +11,10 @@
 [![Django](https://img.shields.io/badge/django-5.2%2B-092e20.svg)](https://www.djangoproject.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
+![A pending field update shown to the reviewer as a current → requested diff](docs/screenshots/change_request.png)
+
+*An edit to a tracked field never lands directly — it waits here for a second person to approve or reject it.*
+
 ## How it works
 
 1. **Register** a model to make its fields *eligible* for approval.
@@ -226,17 +230,26 @@ A read-only overview of the pending queue, reachable from the **Queue dashboard*
 button on the change-request changelist and from the admin-index banner. Needs the
 same view permission as the changelist; no setting.
 
+![The queue dashboard: headline count, tiles, arrivals chart, stale requests and slice tables](docs/screenshots/dashboard.png)
+
 - **waiting for review** — the headline count, carrying the change against the
   previous 7 days and a bar splitting the queue into **Mine**, **Unclaimed** and
   everyone else. A growing queue reads as bad news, so the delta's colours are the
   reverse of the finance convention.
-- **Mine / Unclaimed / Oldest** — the same slices as tiles; overlapping views of
-  the queue, not a partition.
+- **Mine / Unclaimed / Oldest** — the same slices as tiles, each with its share of
+  the queue underneath: ten unclaimed requests read differently out of sixteen than
+  out of six hundred. Overlapping views, not a partition. **Oldest** also names the
+  day that request arrived and links straight at it.
 - **Arrivals per day** — requests filed on each of the last 14 days, as columns;
-  the peak is labelled, the rest show their number on hover. Underneath, how many
-  requests were **closed** over the same window and the median time to decide.
-  Only `approved` and `rejected` count as closed: `cancelled` and `deleted` are
-  the author backing out, not a reviewer's decision.
+  the window is named in the caption and dated on both ends, the peak is labelled
+  and the rest show their number on hover. Underneath, how many requests were
+  **closed** over the same window and the median time to decide, spelled in the
+  largest unit that still carries a digit (`<1m`, `20m`, `5h`, `1.4d`).
+- **Withdrawn** — requests the requester cancelled over that window, with their
+  share of the intake, reported beside the throughput and never inside it. Only
+  `approved` and `rejected` count as closed; folding cancellations in would make
+  the metric grow whenever authors change their mind. `deleted` is neither — there
+  the target object went away.
 - **Needs attention** — up to five oldest requests past the last age bucket, each
   linking to its own change form. **My queue** sits beside it with the requests
   locked to you.
