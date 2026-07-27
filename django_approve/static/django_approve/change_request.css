@@ -16,7 +16,6 @@ html[data-theme="light"],
   --dja-critical: #d03b3b;
 
   --dja-surface: var(--body-bg, #fff);
-  --dja-plane: #f8f7fb;
   --dja-ring: rgba(11, 11, 11, 0.1);
   --dja-shadow: 0 1px 2px rgba(11, 11, 11, 0.05), 0 6px 16px rgba(11, 11, 11, 0.05);
 
@@ -25,20 +24,20 @@ html[data-theme="light"],
   --dja-series-strong: var(--dja-brand-550);
 
   --dja-critical-ink: var(--dja-critical);
+  --dja-serious-ink: #b3521f;
 
   --dja-age-1: var(--dja-brand-250);
   --dja-age-2: var(--dja-brand-350);
   --dja-age-3: var(--dja-brand-450);
   --dja-age-4: var(--dja-critical);
 
-  --dja-trend-up: var(--dja-serious);
+  --dja-trend-up: var(--dja-serious-ink);
   --dja-trend-down: #006300;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --dja-surface: #1c1c1c;
-    --dja-plane: var(--body-bg, #121212);
     --dja-ring: rgba(255, 255, 255, 0.1);
     --dja-shadow: none;
 
@@ -47,6 +46,7 @@ html[data-theme="light"],
     --dja-series-strong: var(--dja-brand-300);
 
     --dja-critical-ink: #e35f5f;
+    --dja-serious-ink: var(--dja-serious);
 
     --dja-age-1: var(--dja-brand-550);
     --dja-age-2: var(--dja-brand-450);
@@ -58,7 +58,6 @@ html[data-theme="light"],
 
 html[data-theme="dark"] {
   --dja-surface: #1c1c1c;
-  --dja-plane: var(--body-bg, #121212);
   --dja-ring: rgba(255, 255, 255, 0.1);
   --dja-shadow: none;
 
@@ -67,6 +66,7 @@ html[data-theme="dark"] {
   --dja-series-strong: var(--dja-brand-300);
 
   --dja-critical-ink: #e35f5f;
+  --dja-serious-ink: var(--dja-serious);
 
   --dja-age-1: var(--dja-brand-550);
   --dja-age-2: var(--dja-brand-450);
@@ -158,11 +158,11 @@ html[data-theme="dark"] {
 }
 
 .dja-queue-tier--work {
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
 }
 
 .dja-queue-tier--slices {
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   align-items: start;
 }
 
@@ -395,7 +395,7 @@ a.dja-card--stat:focus-visible .dja-queue-stat__value {
   align-items: flex-end;
   justify-content: space-between;
   gap: 2px;
-  height: 44px;
+  height: 64px;
   padding-top: 14px;
   border-bottom: 1px solid var(--hairline-color, #e8e8e8);
 }
@@ -411,7 +411,7 @@ a.dja-card--stat:focus-visible .dja-queue-stat__value {
 
 .dja-queue-trend__bar {
   width: 100%;
-  min-height: 1px;
+  min-height: 2px;
   border-radius: 4px 4px 0 0;
   background: var(--dja-series);
 }
@@ -432,9 +432,15 @@ a.dja-card--stat:focus-visible .dja-queue-stat__value {
 }
 
 .dja-queue-trend__value--peak,
-.dja-queue-trend__slot:hover .dja-queue-trend__value {
+.dja-queue-trend__slot:hover .dja-queue-trend__value,
+.dja-queue-trend__slot:focus-visible .dja-queue-trend__value {
   color: var(--body-fg, #333);
   opacity: 1;
+}
+
+.dja-queue-trend__slot:focus-visible {
+  outline: 2px solid var(--dja-series-strong);
+  outline-offset: 2px;
 }
 
 .dja-queue-trend__axis {
@@ -559,7 +565,7 @@ a.dja-card--stat:focus-visible .dja-queue-stat__value {
   height: 8px;
   margin-right: 6px;
   border-radius: 50%;
-  background: var(--dja-serious);
+  background: var(--dja-serious-ink);
 }
 
 .dja-queue-note {
@@ -598,12 +604,26 @@ a.dja-card--stat:focus-visible .dja-queue-stat__value {
 }
 
 .dja-queue-row__label {
-  width: 45%;
+  width: 1%;
+  max-width: 200px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .dja-queue-row__label a:hover,
 .dja-queue-row__label a:focus-visible {
   text-decoration: underline;
+}
+
+.dja-queue-row__label--unclaimed::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--dja-serious-ink);
 }
 
 .dja-queue-bar {
@@ -612,10 +632,6 @@ a.dja-card--stat:focus-visible .dja-queue-stat__value {
   height: 8px;
   border-radius: 0 4px 4px 0;
   background: var(--dja-bar, var(--dja-series));
-}
-
-.dja-queue-row--oldest .dja-queue-bar {
-  background: var(--dja-critical);
 }
 
 .dja-queue-row__flag {

@@ -77,11 +77,13 @@
         </figcaption>
         <div class="dja-queue-trend__plot">
           {% for bar in arrivals.bars %}
-            <span class="dja-queue-trend__slot" title="{{ bar.date|date:'j M' }}: {{ bar.count }}">
+            <span class="dja-queue-trend__slot" tabindex="0" title="{{ bar.date|date:'j M' }}: {{ bar.count }}">
               <span class="dja-queue-trend__value{% if bar.is_peak %} dja-queue-trend__value--peak{% endif %}">
                 {{ bar.count }}
               </span>
-              <span class="dja-queue-trend__bar" style="height: {{ bar.height|unlocalize }}%"></span>
+              {% if bar.count %}
+                <span class="dja-queue-trend__bar" style="height: {{ bar.height|unlocalize }}%"></span>
+              {% endif %}
             </span>
           {% endfor %}
         </div>

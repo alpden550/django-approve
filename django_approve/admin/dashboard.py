@@ -271,7 +271,8 @@ class QueueDashboard:
         if rest:
             rows.append(self._row(self.REST_REVIEWERS_LABEL, rest, ""))
         if unclaimed:
-            rows.insert(0, self._row(self.UNCLAIMED_LABEL, unclaimed, self.query(assignee__isnull=True)))
+            unclaimed_row = self._row(self.UNCLAIMED_LABEL, unclaimed, self.query(assignee__isnull=True))
+            rows.insert(0, {**unclaimed_row, "is_unclaimed": True})
         return self._scaled(rows)
 
     def by_target_model(self) -> list[dict[str, Any]]:

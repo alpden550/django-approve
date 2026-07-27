@@ -4,13 +4,13 @@
   <tbody>
     {% for row in rows %}
       <tr class="dja-queue-row{% if row.is_oldest %} dja-queue-row--oldest{% endif %}">
-        <th scope="row" class="dja-queue-row__label">
+        <th scope="row" class="dja-queue-row__label{% if row.is_unclaimed %} dja-queue-row__label--unclaimed{% endif %}">
           {% if row.query %}
             <a href="{{ changelist_url }}?{{ row.query }}">{{ row.label }}</a>
           {% else %}
             {{ row.label }}
           {% endif %}
-          {% if row.is_oldest %}<span class="dja-queue-row__flag">needs attention</span>{% endif %}
+          {% if row.is_oldest %}<span class="dja-queue-row__flag">&#9888;&#65038; needs attention</span>{% endif %}
         </th>
         <td class="dja-queue-row__bar">
           <span class="dja-queue-bar" aria-hidden="true"

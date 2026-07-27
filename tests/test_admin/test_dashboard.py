@@ -105,6 +105,15 @@ class TestPendingByAssignee:
 
         assert rows[0]["label"] == QueueDashboard.UNCLAIMED_LABEL
 
+    def test_the_unclaimed_row_is_flagged_so_colour_is_not_the_only_cue(self, dashboard):
+        claimed_by(mixer.blend("auth.User"))
+        request_by(mixer.blend("auth.User"))
+
+        unclaimed_row, reviewer_row = dashboard.by_assignee()
+
+        assert unclaimed_row["is_unclaimed"] is True
+        assert "is_unclaimed" not in reviewer_row
+
     def test_bars_are_scaled_to_the_largest_row(self, dashboard):
         busy = mixer.blend("auth.User")
         claimed_by(busy)
@@ -684,15 +693,40 @@ class TestDashboardView:
         assert "Needs attention" in content
         assert reverse("admin:django_approve_changerequestfield_change", args=[old.pk]) in content
 
-    def test_the_arrivals_chart_labels_every_bar(self, client):
+    def test_the_arrivals_chart_labels_every_day(self, client):
         me = reviewer()
         request_by(mixer.blend("auth.User"))
         client.force_login(me)
 
         content = client.get(self.URL).content.decode()
 
-        assert content.count("dja-queue-trend__bar") == QueueDashboard.ARRIVAL_DAYS
+        assert content.count("dja-queue-trend__slot") == QueueDashboard.ARRIVAL_DAYS
         assert f"{timezone.localdate():%-d %b}: 1" in content
+
+    def test_a_day_with_no_arrivals_draws_no_bar(self, client):
+        me = reviewer()
+        request_by(mixer.blend("auth.User"))
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert content.count("dja-queue-trend__bar") == 1
+
+    def test_the_oldest_age_bucket_is_called_out_in_words_and_a_sign(self, client):
+        backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=30))
+        client.force_login(reviewer())
+
+        content = client.get(self.URL).content.decode()
+
+        assert "&#9888;&#65038; needs attention" in content
+
+    def test_the_unclaimed_slice_carries_a_marker_of_its_own(self, client):
+        request_by(mixer.blend("auth.User"))
+        client.force_login(reviewer())
+
+        content = client.get(self.URL).content.decode()
+
+        assert "dja-queue-row__label--unclaimed" in content
 
     def test_rows_link_into_the_changelist_with_filters(self, client):
         me = reviewer()
