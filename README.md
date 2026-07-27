@@ -247,11 +247,11 @@ same view permission as the changelist; no setting.
 - **Needs attention** — up to five oldest requests past the last age bucket, each
   linking to its own change form. **My queue** sits beside it with the requests
   locked to you.
-- **By reviewer / By target model / By age** — slice tables; every row links to the
+- **By assignee / By target model / By age** — slice tables; every row links to the
   changelist filtered to that slice. Both nominal tables fold the tail into one row,
-  and **By reviewer** pins `Unclaimed` on top. Age buckets do not overlap (under 1
-  day, 1–3, 3–7, over 7); the first three step one ramp, the last is flagged in the
-  critical colour.
+  and **By assignee** pins `Unclaimed` on top with a marker of its own. Age buckets do
+  not overlap (under 1 day, 1–3, 3–7, over 7); the first three step one ramp, the last
+  is flagged in the critical colour and says `needs attention`.
 
 Text and surfaces read admin's `--body-*` variables; the chart colours are the
 package's own `--dja-*` custom properties and can be overridden. Status is never
