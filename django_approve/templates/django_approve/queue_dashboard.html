@@ -138,7 +138,10 @@
           {% include "django_approve/queue_table.html" with caption="By age" rows=by_age %}
         </div>
       </div>
-      <p class="dja-queue-note">Counted across the whole queue, not the current changelist filter.</p>
+      <p class="dja-queue-note">
+        Queue figures cover every pending request, not the current changelist filter.
+        Arrivals, closed and withdrawn count requests of any status inside their window.
+      </p>
     {% endif %}
   </div>
 {% endblock %}
