@@ -438,6 +438,28 @@ class TestThroughput:
         assert throughput["closed"] == 0
         assert throughput["median_days"] is None
 
+    def test_withdrawn_counts_only_cancelled(self, dashboard):
+        self._closed(S.CANCELLED, waited_days=1)
+        self._closed(S.CANCELLED, waited_days=3)
+        self._closed(S.APPROVED, waited_days=1)
+        self._closed(S.REJECTED, waited_days=1)
+        self._closed(S.DELETED, waited_days=1)
+
+        assert dashboard.throughput()["withdrawn"] == 2
+
+    def test_withdrawn_ignores_cancellations_outside_the_window(self, dashboard):
+        self._closed(S.CANCELLED, waited_days=1, closed_days_ago=QueueDashboard.ARRIVAL_DAYS + 1)
+
+        assert dashboard.throughput()["withdrawn"] == 0
+
+    def test_withdrawn_does_not_inflate_throughput(self, dashboard):
+        self._closed(S.APPROVED, waited_days=2)
+        self._closed(S.CANCELLED, waited_days=10)
+
+        throughput = dashboard.throughput()
+
+        assert throughput == {"closed": 1, "median_days": 2.0, "withdrawn": 1}
+
 
 @pytest.mark.django_db
 class TestDashboardView:
@@ -601,6 +623,23 @@ class TestDashboardView:
 
         assert "Closed <strong>1</strong>" in content
         assert "2.0d" in content
+        assert "Withdrawn" not in content
+
+    def test_withdrawn_is_reported_beside_the_throughput(self, client):
+        me = reviewer()
+        cancelled_at = timezone.now() - timedelta(days=1)
+        decided(
+            request_by(mixer.blend("auth.User")),
+            S.CANCELLED,
+            created=cancelled_at - timedelta(days=2),
+            updated=cancelled_at,
+        )
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert "Withdrawn <strong>1</strong>" in content
+        assert "Closed <strong>0</strong>" in content
 
     def test_age_bars_carry_their_ordinal_step(self, client):
         me = reviewer()

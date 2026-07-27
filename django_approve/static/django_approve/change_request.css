@@ -437,6 +437,10 @@ html[data-theme="dark"] {
   font-variant-numeric: tabular-nums;
 }
 
+.dja-queue-trend__withdrawn {
+  display: block;
+}
+
 .dja-queue-trend__values {
   position: absolute;
   width: 1px;

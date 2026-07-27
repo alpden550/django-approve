@@ -34,6 +34,7 @@ class QueueDashboard:
     ARRIVAL_DAYS = 14
     TREND_DAYS = 7
     CLOSED_STATUSES = (ApprovalStatusChoices.APPROVED, ApprovalStatusChoices.REJECTED)
+    WITHDRAWN_STATUSES = (ApprovalStatusChoices.CANCELLED,)
     TOTAL_LABEL = "In the queue"
     MINE_LABEL = "Mine"
     UNCLAIMED_LABEL = "Unclaimed"
@@ -141,28 +142,36 @@ class QueueDashboard:
         return [self._attention_row(change_request) for change_request in rows]
 
     def throughput(self) -> dict[str, Any]:
-        """Decisions taken over the trailing window and how long they took.
+        """Decisions taken over the trailing window, how long they took and what was withdrawn.
 
-        Only `approved` and `rejected` count: `cancelled` and `deleted` are the author
-        backing out, and counting them would inflate the metric.
+        Only `approved` and `rejected` count as closed: withdrawn requests are the requester
+        backing out, and folding them in would make the metric grow when people change their
+        mind. They are reported beside it instead, because the number measures the quality of
+        what enters the queue. `deleted` is neither — the target object went away.
 
-        The median is computed in Python rather than in SQL — `Percentile` is Postgres-only
-        and the package has to run on SQLite too. The window bounds the row count.
+        Both sides come from one pass over the window; the median is computed in Python rather
+        than in SQL, since `Percentile` is Postgres-only and the package has to run on SQLite
+        too. The window bounds the row count.
 
         Returns:
-            How many requests were closed and the median wait in days, or `None` for the
-            median when nothing closed.
+            How many requests were closed, the median wait in days (`None` when nothing
+            closed) and how many were withdrawn.
         """
         since = timezone.now() - timedelta(days=self.ARRIVAL_DAYS)
-        closed = ChangeRequestField.objects.filter(
-            status__in=self.CLOSED_STATUSES,
+        rows = ChangeRequestField.objects.filter(
+            status__in=self.CLOSED_STATUSES + self.WITHDRAWN_STATUSES,
             updated__gte=since,
-        ).values_list("created", "updated")
+        ).values_list("status", "created", "updated")
 
-        waits = sorted((updated - created).total_seconds() for created, updated in closed)
-        if not waits:
-            return {"closed": 0, "median_days": None}
-        return {"closed": len(waits), "median_days": round(median(waits) / 86400, 1)}
+        waits = sorted(
+            (updated - created).total_seconds() for status, created, updated in rows if status in self.CLOSED_STATUSES
+        )
+        withdrawn = sum(1 for status, _, _ in rows if status in self.WITHDRAWN_STATUSES)
+        return {
+            "closed": len(waits),
+            "median_days": round(median(waits) / 86400, 1) if waits else None,
+            "withdrawn": withdrawn,
+        }
 
     def arrivals(self) -> dict[str, Any]:
         """Requests created per day over the trailing window, as column heights.

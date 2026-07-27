@@ -92,6 +92,11 @@
           {% if throughput.median_days is not None %}
             &middot; median <strong>{{ throughput.median_days|unlocalize }}d</strong> to decide
           {% endif %}
+          {% if throughput.withdrawn %}
+            <span class="dja-queue-trend__withdrawn">
+              Withdrawn <strong>{{ throughput.withdrawn }}</strong>
+            </span>
+          {% endif %}
         </p>
       </figure>
     </section>
