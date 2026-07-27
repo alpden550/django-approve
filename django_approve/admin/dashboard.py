@@ -62,8 +62,8 @@ class QueueDashboard:
     def tiles(self) -> list[dict[str, Any]]:
         """The three headline numbers, each linking at the changelist slice it counts.
 
-        Every tile but the total carries its share of the queue: ten unclaimed requests
-        read differently out of sixteen than out of six hundred.
+        Every tile but the total carries its share of the queue: a count alone doesn't say
+        whether it is most of the queue or a corner of it.
         """
         counters = self.counters
         total = counters["total"]
@@ -104,13 +104,10 @@ class QueueDashboard:
         ]
 
     def trend(self) -> dict[str, Any] | None:
-        """Arrivals over the last `TREND_DAYS` against the `TREND_DAYS` before them.
+        """Arrivals over the last `TREND_DAYS` against the rest of the arrivals window.
 
         A growing queue is bad news, so the tone is inverted from the finance convention.
-
-        Returns:
-            The two half-window totals, the signed change in percent and the tone the
-            delta wears; `None` when the earlier half is empty and no ratio exists.
+        `None` when the earlier stretch is empty and there is no ratio to take.
         """
         counts = self._arrivals_by_day
         days = self._window_days()
@@ -166,22 +163,9 @@ class QueueDashboard:
     def throughput(self) -> dict[str, Any]:
         """Decisions taken over the trailing window, how long they took and what was withdrawn.
 
-        Only `approved` and `rejected` count as closed: withdrawn requests are the requester
-        backing out, and folding them in would make the metric grow when people change their
-        mind. They are reported beside it instead, because the number measures the quality of
-        what enters the queue. `deleted` is neither — the target object went away.
-
-        Both sides come from one pass over the window; the median is computed in Python rather
-        than in SQL, since `Percentile` is Postgres-only and the package has to run on SQLite
-        too. The window bounds the row count.
-
-        Withdrawals also carry their share of the window's intake: two of them read very
-        differently against five arrivals and against five hundred.
-
-        Returns:
-            How many requests were closed, the median wait already spelled for reading
-            (`None` when nothing closed), how many were withdrawn and what percent of the
-            intake that is (`None` when nothing arrived).
+        Withdrawals sit beside the closed count and never inside it: folding them in would
+        grow the metric whenever requesters back out. The median is computed in Python
+        because `Percentile` is Postgres-only and the package also runs on SQLite.
         """
         since = timezone.now() - timedelta(days=self.ARRIVAL_DAYS)
         rows = ChangeRequestField.objects.filter(
@@ -207,7 +191,10 @@ class QueueDashboard:
 
     @staticmethod
     def _spell_wait(seconds: float) -> str:
-        """Wait in the largest unit that still carries a digit; days alone read as `0.0d`."""
+        """Wait in the largest unit that still shows a digit.
+
+        Days alone would render every sub-day wait as `0.0d`.
+        """
         if seconds < MINUTE:
             return "<1m"
         if seconds < HOUR:
@@ -220,12 +207,8 @@ class QueueDashboard:
         """Requests created per day over the trailing window, as column heights.
 
         Counts every request, not only pending ones: the chart is about inflow, and a
-        request that was already decided still arrived.
-
-        Returns:
-            One bar per day carrying its height as a percentage of the busiest day, that
-            peak so the axis can name the scale, both edges of the window so it can date
-            itself, and the intake total.
+        request that was already decided still arrived. Heights are shares of the busiest
+        day, so the axis has to name that peak for the scale to mean anything.
         """
         counts = self._arrivals_by_day
         peak = max(counts.values(), default=0)
@@ -249,6 +232,10 @@ class QueueDashboard:
         }
 
     def by_assignee(self) -> list[dict[str, Any]]:
+        """Pending requests per reviewer, `Unclaimed` pinned first and the tail folded into one row.
+
+        Unclaimed leads however small it is: it is the only row nobody is already working.
+        """
         counts = self._grouped("assignee_id")
         unclaimed = counts.pop(None, 0)
         top, rest = self._ranked(counts)
@@ -262,6 +249,7 @@ class QueueDashboard:
         return self._scaled(rows)
 
     def by_target_model(self) -> list[dict[str, Any]]:
+        """Pending requests per target model, the tail folded into one row."""
         top, rest = self._ranked(self._grouped("content_type_id"))
         content_types = ContentType.objects.in_bulk([pk for pk, _ in top if pk is not None])
 
@@ -273,9 +261,8 @@ class QueueDashboard:
     def by_age(self) -> list[dict[str, Any]]:
         """Age buckets, youngest first, each carrying its step on the ordinal ramp.
 
-        Buckets are ordered, so the bars take one hue in monotone steps rather than the flat
-        series colour the nominal tables use. The row carries the step number, not a colour:
-        picking the hex is the stylesheet's job, and the two themes step the ramp differently.
+        The row carries the step number, not a colour: picking the hex is the stylesheet's
+        job, and the two themes step the ramp differently.
         """
         windows = self._age_windows(timezone.now())
         counts = self.pending().aggregate(
