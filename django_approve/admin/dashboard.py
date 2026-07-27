@@ -321,7 +321,13 @@ class QueueDashboard:
 
     @cached_property
     def _arrivals_by_day(self) -> dict[date, int]:
-        """Arrivals per day over the window; cached, three blocks read the same numbers."""
+        """Arrivals per day over the window; cached, three blocks read the same numbers.
+
+        The SQL bound is a moment `ARRIVAL_DAYS` back, which reaches a part-day further
+        than the calendar window; those rows are dropped here so the intake total and the
+        peak never count a day the chart has no column for.
+        """
+        window = set(self._window_days())
         since = timezone.now() - timedelta(days=self.ARRIVAL_DAYS)
         rows = (
             ChangeRequestField.objects.filter(created__gte=since)
@@ -330,7 +336,7 @@ class QueueDashboard:
             .values("day")
             .annotate(total=Count("pk"))
         )
-        return {row["day"]: row["total"] for row in rows}
+        return {row["day"]: row["total"] for row in rows if row["day"] in window}
 
     def _grouped(self, field: str) -> dict[Any, int]:
         rows = self.pending().order_by().values(field).annotate(total=Count("pk"))

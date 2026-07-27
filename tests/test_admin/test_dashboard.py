@@ -342,6 +342,17 @@ class TestArrivals:
 
         assert dashboard.arrivals()["total"] == 2
 
+    def test_the_intake_never_counts_a_day_the_chart_has_no_column_for(self, dashboard):
+        stray = timezone.now() - timedelta(days=QueueDashboard.ARRIVAL_DAYS) + timedelta(seconds=1)
+        for _ in range(2):
+            backdate(request_by(mixer.blend("auth.User")), stray)
+        backdate(request_by(mixer.blend("auth.User")), timezone.now())
+
+        arrivals = dashboard.arrivals()
+
+        assert sum(bar["count"] for bar in arrivals["bars"]) == arrivals["total"]
+        assert arrivals["peak"] == max(bar["count"] for bar in arrivals["bars"])
+
 
 @pytest.mark.django_db
 class TestComposition:
