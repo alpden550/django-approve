@@ -703,6 +703,15 @@ class TestDashboardView:
         assert content.count("dja-queue-trend__slot") == QueueDashboard.ARRIVAL_DAYS
         assert f"{timezone.localdate():%-d %b}: 1" in content
 
+    def test_only_non_empty_rows_draw_a_bar(self, client):
+        backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=30))
+        client.force_login(reviewer())
+
+        content = client.get(self.URL).content.decode()
+
+        assert content.count('<tr class="dja-queue-row') == 6
+        assert content.count("dja-queue-bar") == 3
+
     def test_a_day_with_no_arrivals_draws_no_bar(self, client):
         me = reviewer()
         request_by(mixer.blend("auth.User"))
@@ -858,6 +867,7 @@ class TestDashboardView:
     def test_age_bars_carry_their_ordinal_step(self, client):
         me = reviewer()
         backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(hours=2))
+        backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=30))
         client.force_login(me)
 
         content = client.get(self.URL).content.decode()
