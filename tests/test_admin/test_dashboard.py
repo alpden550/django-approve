@@ -292,6 +292,18 @@ class TestArrivals:
         assert {bar["height"] for bar in arrivals["bars"]} == {0.0}
         assert not any(bar["is_peak"] for bar in arrivals["bars"])
 
+    def test_carries_both_edges_of_the_window(self, dashboard):
+        arrivals = dashboard.arrivals()
+
+        assert arrivals["starts"] == timezone.localdate() - timedelta(days=QueueDashboard.ARRIVAL_DAYS - 1)
+        assert arrivals["ends"] == timezone.localdate()
+
+    def test_totals_the_intake_over_the_window(self, dashboard):
+        backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=2))
+        backdate(request_by(mixer.blend("auth.User")), timezone.now())
+
+        assert dashboard.arrivals()["total"] == 2
+
 
 @pytest.mark.django_db
 class TestComposition:
@@ -458,7 +470,23 @@ class TestThroughput:
 
         throughput = dashboard.throughput()
 
-        assert throughput == {"closed": 1, "median_days": 2.0, "withdrawn": 1}
+        assert throughput == {"closed": 1, "median_days": 2.0, "withdrawn": 1, "withdrawn_share": 50}
+
+    def test_withdrawn_carries_its_share_of_the_intake(self, dashboard):
+        self._closed(S.CANCELLED, waited_days=1)
+        for _ in range(3):
+            request_by(mixer.blend("auth.User"))
+
+        assert dashboard.throughput()["withdrawn_share"] == 25
+
+    def test_withdrawn_share_is_absent_without_an_intake(self, dashboard):
+        cancelled = self._closed(S.CANCELLED, waited_days=1)
+        backdate(cancelled, timezone.now() - timedelta(days=QueueDashboard.ARRIVAL_DAYS + 1))
+
+        throughput = dashboard.throughput()
+
+        assert throughput["withdrawn"] == 1
+        assert throughput["withdrawn_share"] is None
 
 
 @pytest.mark.django_db
@@ -640,6 +668,17 @@ class TestDashboardView:
 
         assert "Withdrawn <strong>1</strong>" in content
         assert "Closed <strong>0</strong>" in content
+
+    def test_the_arrivals_chart_names_its_window(self, client):
+        client.force_login(reviewer())
+
+        content = client.get(self.URL).content.decode()
+
+        starts = timezone.localdate() - timedelta(days=QueueDashboard.ARRIVAL_DAYS - 1)
+
+        assert f"last {QueueDashboard.ARRIVAL_DAYS} days" in content
+        assert starts.strftime("%-d %b") in content
+        assert timezone.localdate().strftime("%-d %b") in content
 
     def test_age_bars_carry_their_ordinal_step(self, client):
         me = reviewer()

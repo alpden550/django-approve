@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from functools import cached_property
 from statistics import median
 from typing import Any
 
@@ -98,7 +99,7 @@ class QueueDashboard:
             The two half-window totals, the signed change in percent and the tone the
             delta wears; `None` when the earlier half is empty and no ratio exists.
         """
-        counts = self._arrivals_by_day()
+        counts = self._arrivals_by_day
         days = self._window_days()
         previous = sum(counts.get(day, 0) for day in days[: -self.TREND_DAYS])
         if not previous:
@@ -153,9 +154,13 @@ class QueueDashboard:
         than in SQL, since `Percentile` is Postgres-only and the package has to run on SQLite
         too. The window bounds the row count.
 
+        Withdrawals also carry their share of the window's intake: two of them read very
+        differently against five arrivals and against five hundred.
+
         Returns:
             How many requests were closed, the median wait in days (`None` when nothing
-            closed) and how many were withdrawn.
+            closed), how many were withdrawn and what percent of the intake that is
+            (`None` when nothing arrived).
         """
         since = timezone.now() - timedelta(days=self.ARRIVAL_DAYS)
         rows = ChangeRequestField.objects.filter(
@@ -167,10 +172,12 @@ class QueueDashboard:
             (updated - created).total_seconds() for status, created, updated in rows if status in self.CLOSED_STATUSES
         )
         withdrawn = sum(1 for status, _, _ in rows if status in self.WITHDRAWN_STATUSES)
+        intake = sum(self._arrivals_by_day.values())
         return {
             "closed": len(waits),
             "median_days": round(median(waits) / 86400, 1) if waits else None,
             "withdrawn": withdrawn,
+            "withdrawn_share": round(100 * withdrawn / intake) if intake else None,
         }
 
     def arrivals(self) -> dict[str, Any]:
@@ -180,11 +187,13 @@ class QueueDashboard:
         request that was already decided still arrived.
 
         Returns:
-            One bar per day carrying its height as a percentage of the busiest day,
-            plus that peak so the axis can name the scale.
+            One bar per day carrying its height as a percentage of the busiest day, that
+            peak so the axis can name the scale, both edges of the window so it can date
+            itself, and the intake total.
         """
-        counts = self._arrivals_by_day()
+        counts = self._arrivals_by_day
         peak = max(counts.values(), default=0)
+        days = self._window_days()
         bars = [
             {
                 "date": day,
@@ -192,9 +201,16 @@ class QueueDashboard:
                 "height": round(100 * counts.get(day, 0) / peak, 1) if peak else 0.0,
                 "is_peak": bool(peak) and counts.get(day, 0) == peak,
             }
-            for day in self._window_days()
+            for day in days
         ]
-        return {"bars": bars, "peak": peak, "days": self.ARRIVAL_DAYS}
+        return {
+            "bars": bars,
+            "peak": peak,
+            "days": self.ARRIVAL_DAYS,
+            "starts": days[0],
+            "ends": days[-1],
+            "total": sum(counts.values()),
+        }
 
     def by_assignee(self) -> list[dict[str, Any]]:
         counts = self._grouped("assignee_id")
@@ -267,7 +283,9 @@ class QueueDashboard:
         today = timezone.localdate()
         return [today - timedelta(days=offset) for offset in reversed(range(self.ARRIVAL_DAYS))]
 
+    @cached_property
     def _arrivals_by_day(self) -> dict[date, int]:
+        """Arrivals per day over the window; cached, three blocks read the same numbers."""
         since = timezone.now() - timedelta(days=self.ARRIVAL_DAYS)
         rows = (
             ChangeRequestField.objects.filter(created__gte=since)

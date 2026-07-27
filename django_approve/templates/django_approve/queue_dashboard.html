@@ -65,8 +65,8 @@
 
       <figure class="dja-card dja-card--trend dja-queue-trend">
         <figcaption>
-          Arrivals per day
-          <span class="dja-queue-trend__scale">peak {{ arrivals.peak }}</span>
+          Arrivals per day &middot; last {{ arrivals.days }} days
+          <span class="dja-queue-trend__scale">{{ arrivals.total }} total &middot; peak {{ arrivals.peak }}</span>
         </figcaption>
         <div class="dja-queue-trend__plot">
           {% for bar in arrivals.bars %}
@@ -79,8 +79,8 @@
           {% endfor %}
         </div>
         <p class="dja-queue-trend__axis">
-          <span>{{ arrivals.bars.0.date|date:"j M" }}</span>
-          <span>today</span>
+          <span>{{ arrivals.starts|date:"j M" }}</span>
+          <span>{{ arrivals.ends|date:"j M" }} &middot; today</span>
         </p>
         <ol class="dja-queue-trend__values">
           {% for bar in arrivals.bars %}
@@ -95,6 +95,9 @@
           {% if throughput.withdrawn %}
             <span class="dja-queue-trend__withdrawn">
               Withdrawn <strong>{{ throughput.withdrawn }}</strong>
+              {% if throughput.withdrawn_share %}
+                &middot; <strong>{{ throughput.withdrawn_share }}%</strong> of arrivals
+              {% endif %}
             </span>
           {% endif %}
         </p>
