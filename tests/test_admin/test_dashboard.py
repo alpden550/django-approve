@@ -215,6 +215,14 @@ class TestOldest:
 
         assert dashboard.oldest()["since"] == timezone.localtime(arrived).date()
 
+    def test_links_at_the_request_that_has_waited_longest(self, dashboard):
+        oldest = backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=9))
+        request_by(mixer.blend("auth.User"))
+
+        expected = reverse("admin:django_approve_changerequestfield_change", args=[oldest.pk])
+
+        assert dashboard.oldest()["url"] == expected
+
     def test_is_none_on_an_empty_queue(self, dashboard):
         assert dashboard.oldest() is None
 
@@ -667,7 +675,7 @@ class TestDashboardView:
     def test_my_queue_lists_the_requests_locked_to_me(self, client):
         me = reviewer()
         mine = claimed_by(me)
-        claimed_by(mixer.blend("auth.User"))
+        backdate(claimed_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=30))
         client.force_login(me)
 
         content = client.get(self.URL).content.decode()

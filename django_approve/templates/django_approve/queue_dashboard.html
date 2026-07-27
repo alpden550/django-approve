@@ -57,13 +57,18 @@
           {% if tile.note %}<span class="dja-queue-stat__note">{{ tile.note }}</span>{% endif %}
         </a>
       {% endfor %}
-      <div class="dja-card dja-card--stat">
-        <span class="dja-queue-stat__label">Oldest</span>
-        <span class="dja-queue-stat__value">
-          {% if oldest %}{{ oldest.days }}<span class="dja-queue-stat__unit">d</span>{% else %}&mdash;{% endif %}
-        </span>
-        {% if oldest %}<span class="dja-queue-stat__note">since {{ oldest.since|date:"j M" }}</span>{% endif %}
-      </div>
+      {% if oldest %}
+        <a class="dja-card dja-card--stat" href="{{ oldest.url }}">
+          <span class="dja-queue-stat__label">Oldest</span>
+          <span class="dja-queue-stat__value">{{ oldest.days }}<span class="dja-queue-stat__unit">d</span></span>
+          <span class="dja-queue-stat__note">since {{ oldest.since|date:"j M" }}</span>
+        </a>
+      {% else %}
+        <div class="dja-card dja-card--stat">
+          <span class="dja-queue-stat__label">Oldest</span>
+          <span class="dja-queue-stat__value">&mdash;</span>
+        </div>
+      {% endif %}
 
       <figure class="dja-card dja-card--trend dja-queue-trend">
         <figcaption>

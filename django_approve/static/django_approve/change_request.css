@@ -215,6 +215,19 @@ html[data-theme="dark"] {
   text-decoration: none;
 }
 
+/* The whole tile is the link, but underlining every line of it reads as noise. */
+#content .dja-queue a.dja-card--stat:link,
+#content .dja-queue a.dja-card--stat:visited {
+  text-decoration: none;
+}
+
+#content .dja-queue a.dja-card--stat .dja-queue-stat__label {
+  text-decoration: underline;
+  text-decoration-color: var(--dja-series);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
 #content .dja-queue .dja-queue-attention__label {
   text-decoration: underline;
   text-decoration-color: var(--dja-series);
@@ -360,8 +373,8 @@ html[data-theme="dark"] {
   font-weight: 400;
 }
 
-.dja-card--stat:hover .dja-queue-stat__value,
-.dja-card--stat:focus-visible .dja-queue-stat__value {
+a.dja-card--stat:hover .dja-queue-stat__value,
+a.dja-card--stat:focus-visible .dja-queue-stat__value {
   color: var(--dja-series-strong);
 }
 

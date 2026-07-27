@@ -130,17 +130,18 @@ class QueueDashboard:
         }
 
     def oldest(self) -> dict[str, Any] | None:
-        """Age of the request that has waited longest and the day it arrived.
+        """Age of the request that has waited longest, the day it arrived and its change form.
 
         Returns `None` on an empty queue.
         """
-        created = self.pending().order_by("created").values_list("created", flat=True).first()
-        if created is None:
+        waiting = self.pending().order_by("created").values_list("pk", "created").first()
+        if waiting is None:
             return None
+        pk, created = waiting
         return {
             "days": (timezone.now() - created).days,
             "since": timezone.localtime(created).date(),
-            "query": self.query(),
+            "url": reverse("admin:django_approve_changerequestfield_change", args=[pk]),
         }
 
     def needs_attention(self) -> list[dict[str, Any]]:
