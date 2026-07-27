@@ -13,8 +13,6 @@
 
 ![Seven tracked fields waiting for approval on a change form, each shown as a current → requested diff, with the fields themselves locked below](docs/screenshots/pending_approval.png)
 
-*Edits to tracked fields never land directly: they queue up as `current → requested` diffs, the fields stay locked, and the object can't be deleted until a second person decides on each one.*
-
 ## How it works
 
 1. **Register** a model to make its fields *eligible* for approval.
@@ -234,39 +232,37 @@ same view permission as the changelist; no setting.
 
 - **waiting for review** — the headline count, carrying the change against the
   previous 7 days and a bar splitting the queue into **Mine**, **Unclaimed** and
-  everyone else. A growing queue reads as bad news, so the delta's colours are the
-  reverse of the finance convention.
-- **Mine / Unclaimed / Oldest** — the same slices as tiles, each with its share of
-  the queue underneath: ten unclaimed requests read differently out of sixteen than
-  out of six hundred. Overlapping views, not a partition. **Oldest** also names the
-  day that request arrived and links straight at it.
+  everyone else. The delta is red when the queue grows.
+- **Mine** and **Unclaimed** — the same slices as tiles, each with its share of the
+  queue underneath. Overlapping views, not a partition. **Oldest** sits beside them
+  with the longest wait, the day that request arrived and a link to it.
 - **Arrivals per day** — requests filed on each of the last 14 days, as columns;
-  the window is named in the caption and dated on both ends, the peak is labelled
-  and the rest show their number on hover. Underneath, how many requests were
-  **closed** over the same window and the median time to decide, spelled in the
-  largest unit that still carries a digit (`<1m`, `20m`, `5h`, `1.4d`).
+  the window is dated on both ends, the peak is labelled and the rest show their
+  number on hover. Underneath, how many requests were **closed** over the same
+  window and the median time to decide (`<1m`, `20m`, `5h`, `1.4d`).
 - **Withdrawn** — requests the requester cancelled over that window, with their
-  share of the intake, reported beside the throughput and never inside it. Only
-  `approved` and `rejected` count as closed; folding cancellations in would make
-  the metric grow whenever authors change their mind. `deleted` is neither — there
-  the target object went away.
+  share of the intake. Closed counts only `approved` and `rejected`; `cancelled` is
+  reported here instead, and `deleted` is excluded — there the target object went
+  away.
 - **Needs attention** — up to five oldest requests past the last age bucket, each
   linking to its own change form. **My queue** sits beside it with the requests
   locked to you.
-- **By reviewer / By target model / By age** — slice tables; every row links to
-  the changelist filtered to that slice. Reviewer and model tables fold the tail
-  into one row and pin `Unclaimed`; age buckets do not overlap (under 1 day, 1–3,
-  3–7, over 7) and are shaded along one ramp, so the order is visible in the colour.
+- **By reviewer / By target model / By age** — slice tables; every row links to the
+  changelist filtered to that slice. Both nominal tables fold the tail into one row,
+  and **By reviewer** pins `Unclaimed` on top. Age buckets do not overlap (under 1
+  day, 1–3, 3–7, over 7); the first three step one ramp, the last is flagged in the
+  critical colour.
 
-The page ships its own palette in `--dja-*` custom properties, each falling back to
-an admin variable, so third-party admin themes keep working. Status is never carried
-by colour alone — every flagged row also says so in words. Throughput needs an index
-on `updated`, added in migration `0006`.
+Text and surfaces read admin's `--body-*` variables; the chart colours are the
+package's own `--dja-*` custom properties and can be overridden. Status is never
+carried by colour alone — every flagged row also says so in words. Throughput needs
+an index on `updated`, added in migration `0006`.
 
-Numbers count the **whole queue**, not the current filter — unlike the sidebar's
-facet counts, which are computed from the filtered queryset. The dashboard
-decides nothing: claim, release, approve and reject stay in the changelist and
-the change form.
+Queue figures cover every pending request, not just the current changelist filter —
+unlike the sidebar's facet counts, which are computed from the filtered queryset.
+Arrivals, closed and withdrawn count requests of any status inside their window. The
+dashboard decides nothing: claim, release, approve and reject stay in the changelist
+and the change form.
 
 ## Settings
 
