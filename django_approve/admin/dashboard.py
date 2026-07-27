@@ -300,8 +300,8 @@ class QueueDashboard:
         return urlencode({"status__exact": ApprovalStatusChoices.PENDING, **lookups})
 
     def attention_after(self) -> int:
-        """Days after which a request is called out; the lower edge of the last age bucket."""
-        return self.AGE_BUCKETS[-2][1] or 0
+        """Days after which a request is called out: the widest edge the age buckets draw."""
+        return max((days for _, days in self.AGE_BUCKETS if days is not None), default=0)
 
     def _attention_row(self, change_request: ChangeRequestField) -> dict[str, Any]:
         assignee = change_request.assignee

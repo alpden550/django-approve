@@ -261,6 +261,16 @@ class TestNeedsAttention:
         assert len(rows) == QueueDashboard.ATTENTION_ROWS
         assert [row["days"] for row in rows] == sorted((row["days"] for row in rows), reverse=True)
 
+    def test_a_subclass_without_a_bounded_bucket_calls_everything_out(self):
+        class Ageless(QueueDashboard):
+            AGE_BUCKETS = (("Any age", None),)
+
+        dashboard = Ageless(mixer.blend("auth.User"))
+        request_by(mixer.blend("auth.User"))
+
+        assert dashboard.attention_after() == 0
+        assert len(dashboard.needs_attention()) == 1
+
     def test_rows_carry_a_link_and_the_current_holder(self, dashboard):
         holder = mixer.blend("auth.User")
         old = backdate(claimed_by(holder), timezone.now() - timedelta(days=9))
