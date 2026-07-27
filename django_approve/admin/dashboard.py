@@ -58,12 +58,23 @@ class QueueDashboard:
         )
 
     def tiles(self) -> list[dict[str, Any]]:
-        """The three headline numbers, each linking at the changelist slice it counts."""
+        """The three headline numbers, each linking at the changelist slice it counts.
+
+        Every tile but the total carries its share of the queue: ten unclaimed requests
+        read differently out of sixteen than out of six hundred.
+        """
         counters = self.counters()
+        total = counters["total"]
         return [
-            self._row(self.TOTAL_LABEL, counters["total"], self.query()),
-            self._row(self.MINE_LABEL, counters["mine"], self.query(assignee__id__exact=self.user.pk)),
-            self._row(self.UNCLAIMED_LABEL, counters["unclaimed"], self.query(assignee__isnull=True)),
+            {**self._row(self.TOTAL_LABEL, total, self.query()), "note": None},
+            {
+                **self._row(self.MINE_LABEL, counters["mine"], self.query(assignee__id__exact=self.user.pk)),
+                "note": self._share_note(counters["mine"], total),
+            },
+            {
+                **self._row(self.UNCLAIMED_LABEL, counters["unclaimed"], self.query(assignee__isnull=True)),
+                "note": self._share_note(counters["unclaimed"], total),
+            },
         ]
 
     def composition(self) -> list[dict[str, Any]]:
@@ -119,11 +130,18 @@ class QueueDashboard:
         }
 
     def oldest(self) -> dict[str, Any] | None:
-        """Age of the request that has waited longest, or `None` when the queue is empty."""
+        """Age of the request that has waited longest and the day it arrived.
+
+        Returns `None` on an empty queue.
+        """
         created = self.pending().order_by("created").values_list("created", flat=True).first()
         if created is None:
             return None
-        return {"days": (timezone.now() - created).days, "query": self.query()}
+        return {
+            "days": (timezone.now() - created).days,
+            "since": timezone.localtime(created).date(),
+            "query": self.query(),
+        }
 
     def needs_attention(self) -> list[dict[str, Any]]:
         """The oldest requests past the last age bucket, each linking at its own change form."""
@@ -183,6 +201,10 @@ class QueueDashboard:
             "withdrawn": withdrawn,
             "withdrawn_share": round(100 * withdrawn / intake) if intake else None,
         }
+
+    @staticmethod
+    def _share_note(count: int, total: int) -> str | None:
+        return f"{round(100 * count / total)}% of queue" if total else None
 
     @staticmethod
     def _spell_wait(seconds: float) -> str:

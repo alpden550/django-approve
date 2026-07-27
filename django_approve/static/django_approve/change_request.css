@@ -345,6 +345,14 @@ html[data-theme="dark"] {
   line-height: 1.2;
 }
 
+.dja-queue-stat__note {
+  display: block;
+  margin-top: 4px;
+  color: var(--body-quiet-color, #666);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .dja-queue-stat__unit {
   margin-left: 1px;
   color: var(--body-quiet-color, #666);

@@ -53,6 +53,23 @@ class TestPendingCounters:
 
 
 @pytest.mark.django_db
+class TestTiles:
+    def test_the_headline_tiles_size_themselves_against_the_queue(self):
+        me = mixer.blend("auth.User")
+        claimed_by(me)
+        for _ in range(3):
+            request_by(mixer.blend("auth.User"))
+
+        _, mine, unclaimed = QueueDashboard(me).tiles()
+
+        assert mine["note"] == "25% of queue"
+        assert unclaimed["note"] == "75% of queue"
+
+    def test_an_empty_queue_leaves_the_tiles_without_a_share(self, dashboard):
+        assert [tile["note"] for tile in dashboard.tiles()] == [None, None, None]
+
+
+@pytest.mark.django_db
 class TestPendingByAssignee:
     def test_requests_without_a_reviewer_are_pinned_first(self, dashboard):
         claimed_by(mixer.blend("auth.User"))
@@ -191,6 +208,12 @@ class TestOldest:
         backdate(request_by(mixer.blend("auth.User")), timezone.now() - timedelta(days=1))
 
         assert dashboard.oldest()["days"] == 9
+
+    def test_reports_the_day_the_longest_waiting_request_arrived(self, dashboard):
+        arrived = timezone.now() - timedelta(days=9)
+        backdate(request_by(mixer.blend("auth.User")), arrived)
+
+        assert dashboard.oldest()["since"] == timezone.localtime(arrived).date()
 
     def test_is_none_on_an_empty_queue(self, dashboard):
         assert dashboard.oldest() is None
@@ -547,6 +570,17 @@ class TestDashboardView:
         client.force_login(me)
 
         assert client.get(self.URL).context["oldest"]["days"] == 9
+
+    def test_the_tiles_are_sized_against_the_queue(self, client):
+        me = reviewer()
+        claimed_by(me)
+        request_by(mixer.blend("auth.User"))
+        client.force_login(me)
+
+        content = client.get(self.URL).content.decode()
+
+        assert content.count("50% of queue") == 2
+        assert "since" in content
 
     def test_stale_requests_are_called_out_with_links(self, client):
         me = reviewer()
