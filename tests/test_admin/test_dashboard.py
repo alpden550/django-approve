@@ -31,23 +31,23 @@ def dashboard():
 @pytest.mark.django_db
 class TestPendingCounters:
     def test_counters_split_total_mine_and_unclaimed(self):
-        reviewer = mixer.blend("auth.User")
-        claimed_by(reviewer)
+        me = mixer.blend("auth.User")
+        claimed_by(me)
         claimed_by(mixer.blend("auth.User"))
         request_by(mixer.blend("auth.User"))
 
-        counters = QueueDashboard(reviewer).counters
+        counters = QueueDashboard(me).counters
 
         assert counters == {"total": 3, "mine": 1, "unclaimed": 1}
 
     def test_only_pending_requests_are_counted(self):
-        reviewer = mixer.blend("auth.User")
-        decided = claimed_by(reviewer)
+        me = mixer.blend("auth.User")
+        decided = claimed_by(me)
         decided.status = S.REJECTED
         decided.save(update_fields=["status"])
         request_by(mixer.blend("auth.User"))
 
-        counters = QueueDashboard(reviewer).counters
+        counters = QueueDashboard(me).counters
 
         assert counters == {"total": 1, "mine": 0, "unclaimed": 1}
 
@@ -126,14 +126,14 @@ class TestPendingByAssignee:
         assert min(shares) == 50
 
     def test_rows_carry_the_changelist_filters(self, dashboard):
-        reviewer = mixer.blend("auth.User")
-        claimed_by(reviewer)
+        assignee = mixer.blend("auth.User")
+        claimed_by(assignee)
         request_by(mixer.blend("auth.User"))
 
         unclaimed_row, reviewer_row = dashboard.by_assignee()
 
         assert "status__exact=pending" in reviewer_row["query"]
-        assert f"assignee__id__exact={reviewer.pk}" in reviewer_row["query"]
+        assert f"assignee__id__exact={assignee.pk}" in reviewer_row["query"]
         assert "assignee__isnull=True" in unclaimed_row["query"]
 
     def test_only_pending_requests_are_counted(self, dashboard):
