@@ -605,9 +605,14 @@ a.dja-card--stat:focus-visible .dja-queue-stat__value {
 
 .dja-queue-row__label {
   width: 1%;
+  white-space: nowrap;
+}
+
+.dja-queue-row__name {
+  display: inline-block;
   max-width: 200px;
   overflow: hidden;
-  white-space: nowrap;
+  vertical-align: bottom;
   text-overflow: ellipsis;
 }
 
