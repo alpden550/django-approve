@@ -608,9 +608,13 @@ a.dja-card--stat:focus-visible .dja-queue-stat__value {
   white-space: nowrap;
 }
 
+/* The padding buys clip room for the underline, which sits below the text box; the negative
+   margin gives that room back to the line, so the row keeps its height. */
 .dja-queue-row__name {
   display: inline-block;
   max-width: 200px;
+  margin-bottom: -6px;
+  padding-bottom: 6px;
   overflow: hidden;
   vertical-align: bottom;
   text-overflow: ellipsis;
