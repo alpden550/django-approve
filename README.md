@@ -232,7 +232,8 @@ same view permission as the changelist; no setting.
 
 - **waiting for review** — the headline count, carrying the change against the
   previous 7 days and a bar splitting the queue into **Mine**, **Unclaimed** and
-  everyone else. The delta is red when the queue grows.
+  everyone else. The delta carries an arrow and a sign: up and orange when the queue
+  grows, down and green when it shrinks.
 - **Mine** and **Unclaimed** — the same slices as tiles, each with its share of the
   queue underneath. Overlapping views, not a partition. **Oldest** sits beside them
   with the longest wait, the day that request arrived and a link to it.
