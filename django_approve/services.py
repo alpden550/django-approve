@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
-from django.contrib.auth.models import AbstractBaseUser
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, models, transaction
 from django.utils.text import capfirst
@@ -11,7 +10,6 @@ from django.utils.text import capfirst
 from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.exceptions import ConflictError, SelfApprovalError
-from django_approve.models import ChangeRequestField
 from django_approve.serializers import (
     deserialize_m2m,
     deserialize_object,
@@ -19,6 +17,11 @@ from django_approve.serializers import (
     serialize_m2m_value,
     serialize_value,
 )
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import AbstractBaseUser
+
+    from django_approve.models import ChangeRequestField
 
 
 def _log_target_action(
