@@ -1,0 +1,15 @@
+<section class="dja-card dja-queue-attention{% if is_stale %} dja-queue-attention--stale{% endif %}">
+  <h2>{{ heading }} <span>{{ note }}</span></h2>
+  <ul>
+    {% for row in rows %}
+      <li>
+        <a href="{{ row.url }}">
+          <span class="dja-queue-attention__age">{{ row.days }}d</span>
+          <span class="dja-queue-attention__label">{{ row.label }}</span>
+          <span class="dja-queue-attention__model">{{ row.model }}</span>
+          <span class="dja-queue-attention__holder{% if row.is_unclaimed %} dja-queue-attention__holder--unclaimed{% endif %}">{{ row.assignee }}</span>
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+</section>

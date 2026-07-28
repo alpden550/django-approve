@@ -11,6 +11,7 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.13", "3.14"]
+        django-version: ["5.2", "6.0"]
     steps:
       - uses: actions/checkout@v4
 
@@ -24,14 +25,22 @@ jobs:
       - name: Install dependencies
         run: poetry install --no-interaction
 
+      - name: Pin Django
+        env:
+          DJANGO_VERSION: ${{ matrix.django-version }}
+        run: poetry run pip install "django==${DJANGO_VERSION}.*"
+
       - name: Ruff check
         run: poetry run ruff check .
 
-      - name: Ruff format check
-        run: poetry run ruff format --check .
-
       - name: Pyrefly check
         run: poetry run pyrefly check
+
+      - name: Black check
+        run: poetry run black --check --fast .
+
+      - name: Isort check
+        run: poetry run isort --check-only .
 
       - name: Run tests
         run: poetry run pytest

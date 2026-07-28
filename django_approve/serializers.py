@@ -155,13 +155,13 @@ def describe_change(change_request: "ChangeRequestField") -> str:
 
     Creates read `+ {model} ({items})`, deletions `− {model} ({items})` and
     updates `{field}: {old} → {new}`, with FK/M2M values resolved to labels.
-    """  # noqa: RUF002
+    """
     model_cls = change_request.target_model
 
     if change_request.change_type == ChangeTypeChoices.CREATE:
         return _describe_payload(change_request, model_cls, "+")
     if change_request.change_type == ChangeTypeChoices.DELETE:
-        return _describe_payload(change_request, model_cls, "−")  # noqa: RUF001
+        return _describe_payload(change_request, model_cls, "−")
 
     old = resolve_display_value(model_cls, change_request.field_name, change_request.old_value)
     new = resolve_display_value(model_cls, change_request.field_name, change_request.new_value)

@@ -1,3 +1,4 @@
+from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
 from mixer.backend.django import mixer
 
@@ -6,6 +7,18 @@ from django_approve.models import ChangeRequestField
 from django_approve.serializers import compute_payload_hash
 from tests.helpers import NEW_AMOUNT, OLD_AMOUNT, S
 from tests.models import Sample
+
+
+def reviewer(**kwargs):
+    """Staff user carrying the `view` permission the dashboard checks."""
+    user = mixer.blend("auth.User", is_staff=True, is_active=True, **kwargs)
+    user.user_permissions.add(
+        Permission.objects.get(
+            content_type=ContentType.objects.get_for_model(ChangeRequestField),
+            codename="view_changerequestfield",
+        ),
+    )
+    return user
 
 
 def media_files():
@@ -37,6 +50,28 @@ def request_by(requester):
 def applicable_request_by(requester):
     """Update request whose `old_value` still matches the target, so `apply_change` won't raise `ConflictError`."""
     return _amount_request(mixer.blend(Sample, amount=OLD_AMOUNT), requester, OLD_AMOUNT, NEW_AMOUNT)
+
+
+def claimed_by(assignee, requester=None):
+    change_request = request_by(requester or mixer.blend("auth.User"))
+    change_request.assignee = assignee
+    change_request.save(update_fields=["assignee"])
+    return change_request
+
+
+def backdate(change_request, moment):
+    ChangeRequestField.objects.filter(pk=change_request.pk).update(created=moment)
+    return change_request
+
+
+def decided(change_request, status, created, updated):
+    """Close a request at a chosen moment; `auto_now` would otherwise overwrite `updated`."""
+    ChangeRequestField.objects.filter(pk=change_request.pk).update(
+        status=status,
+        created=created,
+        updated=updated,
+    )
+    return change_request
 
 
 def status_choices(change_admin, request, change_request):

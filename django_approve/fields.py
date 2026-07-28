@@ -1,15 +1,18 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import models
-from django.db.models import Field
 
 from django_approve.cons import ObjectApprovalFlags
 from django_approve.models import ApprovalConfig
 from django_approve.registry import registry
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from django.db import models
+    from django.db.models import Field
 
 
 def _is_eligible(field: Field[Any, Any]) -> bool:

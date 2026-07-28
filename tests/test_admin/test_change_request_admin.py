@@ -12,7 +12,7 @@ from django_approve.models import ChangeRequestField
 from django_approve.serializers import serialize_object
 from tests.helpers import FakeForm, S, SampleAdmin, request_as
 from tests.models import Sample, Widget
-from tests.test_admin.helpers import pending_create, request_by, status_choices
+from tests.test_admin.test_helpers import pending_create, request_by, status_choices
 
 
 class TestChangeRequestFieldAdminFilters:
@@ -22,6 +22,13 @@ class TestChangeRequestFieldAdminFilters:
 
     def test_created_is_filterable_by_date(self, change_admin):
         assert ("created", admin.DateFieldListFilter) in change_admin.list_filter
+
+    def test_assignee_is_filterable(self, change_admin):
+        assert "assignee" in change_admin.list_filter
+
+    @pytest.mark.parametrize("lookup", ["assignee__id__exact", "assignee__isnull"])
+    def test_changelist_allows_the_assignee_lookups(self, change_admin, lookup):
+        assert change_admin.lookup_allowed(lookup, "1", request_as(None))
 
     def test_configuration_passes_admin_checks(self, change_admin):
         assert change_admin.check() == []

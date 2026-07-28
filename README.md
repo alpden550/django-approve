@@ -8,8 +8,10 @@
 [![CI](https://github.com/alpden550/django-approve/actions/workflows/ci.yml/badge.svg)](https://github.com/alpden550/django-approve/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/django-approve-flow.svg)](https://pypi.org/project/django-approve-flow/)
 [![Python versions](https://img.shields.io/pypi/pyversions/django-approve-flow.svg)](https://pypi.org/project/django-approve-flow/)
-[![Django](https://img.shields.io/badge/django-5.1%2B-092e20.svg)](https://www.djangoproject.com/)
+[![Django](https://img.shields.io/badge/django-5.2%2B-092e20.svg)](https://www.djangoproject.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+![Seven tracked fields waiting for approval on a change form, each shown as a current → requested diff, with the fields themselves locked below](docs/screenshots/pending_approval.png)
 
 ## How it works
 
@@ -219,6 +221,50 @@ nothing is applied.
   report how many were skipped. The **Claim selected** / **Release selected**
   actions set and drop the claim by hand; **Release selected** only drops your
   own claims unless you are a superuser.
+
+## Queue dashboard
+
+A read-only overview of the pending queue, reachable from the **Queue dashboard**
+button on the change-request changelist and from the admin-index banner. Needs the
+same view permission as the changelist; no setting.
+
+![The queue dashboard: headline count, tiles, arrivals chart, stale requests and slice tables](docs/screenshots/dashboard.png)
+
+- **waiting for review** — the headline count, carrying the change against the
+  previous 7 days and a bar splitting the queue into **Mine**, **Unclaimed** and
+  everyone else. The delta carries an arrow and a sign: up and orange when the queue
+  grows, down and green when it shrinks.
+- **Mine** and **Unclaimed** — the same slices as tiles, each with its share of the
+  queue underneath. Overlapping views, not a partition. **Oldest** sits beside them
+  with the longest wait, the day that request arrived and a link to it.
+- **Arrivals per day** — requests filed on each of the last 14 days, as columns;
+  the window is dated on both ends, the peak is labelled and the rest show their
+  number on hover. Underneath, how many requests were **closed** over the same
+  window and the median time to decide (`<1m`, `20m`, `5h`, `1.4d`).
+- **Withdrawn** — requests the requester cancelled over that window, with their
+  share of the intake. Closed counts only `approved` and `rejected`; `cancelled` is
+  reported here instead, and `deleted` is excluded — there the target object went
+  away.
+- **Needs attention** — up to five oldest requests past the last age bucket, each
+  linking to its own change form. **My queue** sits beside it with the requests
+  locked to you.
+- **By assignee / By target model / By age** — slice tables; each row links to the
+  changelist filtered to that slice. Both nominal tables fold the tail into one row,
+  which stays plain text — it spans several slices, so no single filter fits it —
+  and **By assignee** pins `Unclaimed` on top with a marker of its own. Age buckets do
+  not overlap (under 1 day, 1–3, 3–7, over 7); the first three step one ramp, the last
+  is flagged in the critical colour and says `needs attention`.
+
+Text and surfaces read admin's `--body-*` variables; the chart colours are the
+package's own `--dja-*` custom properties and can be overridden. Status is never
+carried by colour alone — every flagged row also says so in words. Throughput needs
+an index on `updated`, added in migration `0006`.
+
+Queue figures cover every pending request, not just the current changelist filter —
+unlike the sidebar's facet counts, which are computed from the filtered queryset.
+Arrivals, closed and withdrawn count requests of any status inside their window. The
+dashboard decides nothing: claim, release, approve and reject stay in the changelist
+and the change form.
 
 ## Settings
 

@@ -13,7 +13,7 @@ from django_approve.registry import ApprovalRegistry
 from django_approve.serializers import compute_payload_hash, serialize_object
 from tests.helpers import FakeForm, S, SampleAdmin, TeamAdmin, WidgetAdmin, request_as
 from tests.models import Sample, Team, Widget
-from tests.test_admin.helpers import media_files
+from tests.test_admin.test_helpers import media_files
 
 
 @pytest.mark.django_db

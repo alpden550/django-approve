@@ -54,6 +54,9 @@ class ChangeRequestField(models.Model):
         verbose_name = "change request field"
         verbose_name_plural = "change request fields"
         ordering = ("-created",)
+        indexes = [  # noqa: RUF012
+            models.Index(fields=("updated",), name="dja_changerequest_updated_idx"),
+        ]
         constraints = [  # noqa: RUF012
             models.UniqueConstraint(
                 fields=("content_type", "object_id", "field_name"),
@@ -97,13 +100,13 @@ class ChangeRequestField(models.Model):
         ]
 
     def __str__(self) -> str:
+        model = self.content_type.name if self.content_type else "object"
         if self.change_type == ChangeTypeChoices.CREATE:
-            model = self.content_type.name if self.content_type else "object"
             return f"Create {model}"
         if self.change_type == ChangeTypeChoices.DELETE:
-            model = self.content_type.name if self.content_type else "object"
             return f"Delete {model}"
-        return f"{self.target} {self.field_name}"
+        target = self.target or f"deleted {model} #{self.object_id}"
+        return f"{target} {self.field_name}"
 
     @property
     def target_model(self) -> type[models.Model] | None:

@@ -1,3 +1,80 @@
+html[data-theme="light"],
+:root {
+  --dja-brand-200: #c5b8f0;
+  --dja-brand-250: #b6a6ea;
+  --dja-brand-300: #a994e6;
+  --dja-brand-350: #9c83e0;
+  --dja-brand-400: #8f6fdc;
+  --dja-brand-450: #8260cd;
+  --dja-brand-500: #7355b7;
+  --dja-brand-550: #6548a3;
+  --dja-brand-600: #573e8e;
+
+  --dja-good: #0ca30c;
+  --dja-warning: #fab219;
+  --dja-serious: #ec835a;
+  --dja-critical: #d03b3b;
+
+  --dja-surface: var(--body-bg, #fff);
+  --dja-ring: rgba(11, 11, 11, 0.1);
+  --dja-shadow: 0 1px 2px rgba(11, 11, 11, 0.05), 0 6px 16px rgba(11, 11, 11, 0.05);
+
+  --dja-series: var(--dja-brand-450);
+  --dja-series-soft: var(--dja-brand-300);
+  --dja-series-strong: var(--dja-brand-550);
+
+  --dja-critical-ink: var(--dja-critical);
+  --dja-serious-ink: #b3521f;
+
+  --dja-age-1: var(--dja-brand-250);
+  --dja-age-2: var(--dja-brand-350);
+  --dja-age-3: var(--dja-brand-450);
+  --dja-age-4: var(--dja-critical);
+
+  --dja-trend-up: var(--dja-serious-ink);
+  --dja-trend-down: #006300;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --dja-surface: #1c1c1c;
+    --dja-ring: rgba(255, 255, 255, 0.1);
+    --dja-shadow: none;
+
+    --dja-series: var(--dja-brand-400);
+    --dja-series-soft: var(--dja-brand-500);
+    --dja-series-strong: var(--dja-brand-300);
+
+    --dja-critical-ink: #e35f5f;
+    --dja-serious-ink: var(--dja-serious);
+
+    --dja-age-1: var(--dja-brand-550);
+    --dja-age-2: var(--dja-brand-450);
+    --dja-age-3: var(--dja-brand-350);
+
+    --dja-trend-down: var(--dja-good);
+  }
+}
+
+html[data-theme="dark"] {
+  --dja-surface: #1c1c1c;
+  --dja-ring: rgba(255, 255, 255, 0.1);
+  --dja-shadow: none;
+
+  --dja-series: var(--dja-brand-400);
+  --dja-series-soft: var(--dja-brand-500);
+  --dja-series-strong: var(--dja-brand-300);
+
+  --dja-critical-ink: #e35f5f;
+  --dja-serious-ink: var(--dja-serious);
+
+  --dja-age-1: var(--dja-brand-550);
+  --dja-age-2: var(--dja-brand-450);
+  --dja-age-3: var(--dja-brand-350);
+
+  --dja-trend-down: var(--dja-good);
+}
+
 .dja-payload {
   margin-bottom: 20px;
   border-left: 4px solid #4c9a52;
@@ -63,6 +140,526 @@
 .dja-payload--resolved .dja-payload__title {
   background: #8c8c8c;
   color: #fff;
+}
+
+.dja-queue {
+  display: grid;
+  gap: 16px;
+  padding: 8px 0 4px;
+}
+
+.dja-queue-tier {
+  display: grid;
+  gap: 16px;
+}
+
+.dja-queue-tier--kpi {
+  grid-template-columns: 1fr;
+}
+
+.dja-queue-tier--work {
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+}
+
+.dja-queue-tier--slices {
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  align-items: start;
+}
+
+@media (min-width: 900px) {
+  .dja-queue-tier--kpi {
+    grid-template-columns: minmax(190px, 1.2fr) repeat(3, minmax(115px, 0.8fr)) minmax(340px, 1.4fr);
+  }
+}
+
+.dja-card {
+  padding: 16px 18px;
+  border: 1px solid var(--dja-ring);
+  border-radius: 10px;
+  background: var(--dja-surface);
+  box-shadow: var(--dja-shadow);
+}
+
+.dja-queue-tier--kpi .dja-card {
+  padding: 14px 16px;
+}
+
+.dja-card--hero,
+.dja-card--stat {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.dja-card--trend {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+#content .dja-queue a:link,
+#content .dja-queue a:visited {
+  color: inherit;
+  text-decoration-color: var(--dja-series);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+#content .dja-queue a:hover,
+#content .dja-queue a:focus-visible {
+  color: var(--dja-series-strong);
+  text-decoration-color: var(--dja-series-strong);
+}
+
+#content .dja-queue .dja-queue-attention li a {
+  text-decoration: none;
+}
+
+/* The whole tile is the link, but underlining every line of it reads as noise. */
+#content .dja-queue a.dja-card--stat:link,
+#content .dja-queue a.dja-card--stat:visited {
+  text-decoration: none;
+}
+
+#content .dja-queue a.dja-card--stat .dja-queue-stat__label {
+  text-decoration: underline;
+  text-decoration-color: var(--dja-series);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+#content .dja-queue .dja-queue-attention__label {
+  text-decoration: underline;
+  text-decoration-color: var(--dja-series);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+.dja-queue-hero__headline {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+}
+
+.dja-queue-hero__count {
+  color: var(--body-loud-color, #000);
+  font-size: 48px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.dja-queue-hero__label {
+  margin: 6px 0 0;
+  color: var(--body-quiet-color, #666);
+  font-size: 13px;
+}
+
+.dja-queue-delta {
+  display: flex;
+  flex-direction: column;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dja-queue-delta--bad {
+  color: var(--dja-trend-up);
+}
+
+.dja-queue-delta--good {
+  color: var(--dja-trend-down);
+}
+
+.dja-queue-delta--flat {
+  color: var(--body-quiet-color, #666);
+}
+
+.dja-queue-delta__note {
+  color: var(--body-quiet-color, #666);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.dja-queue-mix {
+  display: flex;
+  gap: 2px;
+  margin-top: 14px;
+  overflow: hidden;
+}
+
+.dja-queue-mix__segment {
+  height: 8px;
+  border-radius: 2px;
+}
+
+.dja-queue-mix__segment--mine {
+  background: var(--dja-series);
+}
+
+.dja-queue-mix__segment--unclaimed {
+  background: var(--dja-serious);
+}
+
+.dja-queue-mix__segment--others {
+  background: var(--dja-series-soft);
+}
+
+.dja-queue-mix__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 11px;
+}
+
+.dja-queue-mix__key {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  list-style: none;
+  color: var(--body-quiet-color, #666);
+}
+
+.dja-queue-mix__key::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.dja-queue-mix__key--mine::before {
+  background: var(--dja-series);
+}
+
+.dja-queue-mix__key--unclaimed::before {
+  background: var(--dja-serious);
+}
+
+.dja-queue-mix__key--others::before {
+  background: var(--dja-series-soft);
+}
+
+.dja-queue-stat__label {
+  display: block;
+  color: var(--body-quiet-color, #666);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dja-queue-stat__value {
+  display: block;
+  margin-top: 4px;
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.dja-queue-stat__note {
+  display: block;
+  margin-top: 4px;
+  color: var(--body-quiet-color, #666);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dja-queue-stat__unit {
+  margin-left: 1px;
+  color: var(--body-quiet-color, #666);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+a.dja-card--stat:hover .dja-queue-stat__value,
+a.dja-card--stat:focus-visible .dja-queue-stat__value {
+  color: var(--dja-series-strong);
+}
+
+.dja-queue-trend figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  color: var(--body-quiet-color, #666);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dja-queue-trend__plot {
+  display: flex;
+  margin-top: auto;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 2px;
+  height: 64px;
+  padding-top: 14px;
+  border-bottom: 1px solid var(--hairline-color, #e8e8e8);
+}
+
+.dja-queue-trend__slot {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-end;
+  max-width: 24px;
+  height: 100%;
+}
+
+.dja-queue-trend__bar {
+  width: 100%;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: var(--dja-series);
+}
+
+.dja-queue-trend__slot:hover .dja-queue-trend__bar {
+  background: var(--dja-series-strong);
+}
+
+.dja-queue-trend__value {
+  position: absolute;
+  top: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--body-quiet-color, #666);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+}
+
+.dja-queue-trend__value--peak,
+.dja-queue-trend__slot:hover .dja-queue-trend__value,
+.dja-queue-trend__slot:focus-visible .dja-queue-trend__value {
+  color: var(--body-fg, #333);
+  opacity: 1;
+}
+
+.dja-queue-trend__slot:focus-visible {
+  outline: 2px solid var(--dja-series-strong);
+  outline-offset: 2px;
+}
+
+.dja-queue-trend__axis {
+  display: flex;
+  justify-content: space-between;
+  margin: 5px 0 0;
+  color: var(--body-quiet-color, #666);
+  font-size: 11px;
+}
+
+.dja-queue-trend__throughput {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline-color, #e8e8e8);
+  color: var(--body-quiet-color, #666);
+  font-size: 11px;
+}
+
+.dja-queue-trend__throughput strong {
+  color: var(--body-fg, #333);
+  font-variant-numeric: tabular-nums;
+}
+
+.dja-queue-trend__withdrawn {
+  display: block;
+}
+
+.dja-queue-trend__values {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.dja-queue-attention li:last-child a {
+  border-bottom: 0;
+}
+
+.dja-queue-table tbody tr:last-child th,
+.dja-queue-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.dja-queue-attention h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.dja-queue-attention h2 span {
+  color: var(--body-quiet-color, #666);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.dja-queue-attention ul {
+  margin: 0;
+  padding: 0;
+}
+
+.dja-queue-attention li {
+  list-style: none;
+}
+
+.dja-queue-attention li a,
+.dja-queue-attention li a:link,
+.dja-queue-attention li a:visited {
+  display: grid;
+  grid-template-columns: 3.5em minmax(0, 1fr) minmax(6em, auto) minmax(6em, auto);
+  gap: 14px;
+  align-items: baseline;
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--hairline-color, #e8e8e8);
+  color: inherit;
+  text-decoration: none;
+}
+
+.dja-queue-attention li a:hover,
+.dja-queue-attention li a:focus-visible {
+  background: var(--darkened-bg, #f6f6f6);
+}
+
+.dja-queue-attention__age {
+  color: var(--body-quiet-color, #666);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dja-queue-attention--stale .dja-queue-attention__age {
+  color: var(--dja-critical-ink);
+}
+
+.dja-queue-attention__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dja-queue-attention__model,
+.dja-queue-attention__holder {
+  color: var(--body-quiet-color, #666);
+  font-size: 12px;
+}
+
+.dja-queue-attention__holder--unclaimed {
+  color: var(--body-fg, #333);
+  font-weight: 600;
+}
+
+.dja-queue-attention__holder--unclaimed::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--dja-serious-ink);
+}
+
+.dja-queue-note {
+  margin: 20px 0 0;
+  color: var(--body-quiet-color, #666);
+  font-size: 12px;
+}
+
+.dja-queue-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.dja-queue-table tr:nth-child(odd),
+.dja-queue-table tr:nth-child(even) {
+  background: transparent;
+}
+
+.dja-queue-table caption {
+  padding-bottom: 6px;
+  color: var(--body-quiet-color, #666);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.dja-queue-row th,
+.dja-queue-row td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--hairline-color, #e8e8e8);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.dja-queue-row__label {
+  width: 1%;
+  white-space: nowrap;
+}
+
+/* The padding buys clip room for the underline, which sits below the text box; the negative
+   margin gives that room back to the line, so the row keeps its height. */
+.dja-queue-row__name {
+  display: inline-block;
+  max-width: 200px;
+  margin-bottom: -6px;
+  padding-bottom: 6px;
+  overflow: hidden;
+  vertical-align: bottom;
+  text-overflow: ellipsis;
+}
+
+.dja-queue-row__label a:hover,
+.dja-queue-row__label a:focus-visible {
+  text-decoration: underline;
+}
+
+.dja-queue-row__label--unclaimed::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--dja-serious-ink);
+}
+
+.dja-queue-bar {
+  display: block;
+  min-width: 2px;
+  height: 8px;
+  border-radius: 0 4px 4px 0;
+  background: var(--dja-bar, var(--dja-series));
+}
+
+.dja-queue-row__flag {
+  margin-left: 8px;
+  color: var(--dja-critical-ink);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.dja-queue-row__count {
+  width: 4em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dja-queue-empty {
+  color: var(--body-quiet-color, #666);
 }
 
 .dja-diff__old {

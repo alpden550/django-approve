@@ -1,7 +1,10 @@
+from datetime import timedelta
+
 import pytest
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.base import ContentFile
 from django.db.models.signals import post_delete
+from django.utils import timezone
 from mixer.backend.django import mixer
 
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
@@ -43,6 +46,17 @@ class TestOrphanCleanup:
 
         request.refresh_from_db()
         assert request.status == ApprovalStatusChoices.DELETED
+
+    def test_orphan_cleanup_bumps_updated(self):
+        sample = mixer.blend(Sample)
+        request = _request_for(sample)
+        stale = timezone.now() - timedelta(days=1)
+        ChangeRequestField.objects.filter(pk=request.pk).update(updated=stale)
+
+        sample.delete()
+
+        request.refresh_from_db()
+        assert request.updated > stale
 
     def test_orphan_cleanup_keeps_terminal_requests(self):
         sample = mixer.blend(Sample)

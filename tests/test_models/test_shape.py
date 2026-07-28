@@ -1,9 +1,11 @@
 import pytest
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from mixer.backend.django import mixer
 
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.models import ChangeRequestField
+from tests.models import Sample
 from tests.test_models.helpers import ct
 
 
@@ -17,6 +19,25 @@ class TestChangeRequestStr:
             payload={"amount": 1},
         )
         assert str(cr) == f"Create {ct().name}"
+
+    def test_update_str_names_the_target(self):
+        sample = mixer.blend(Sample, name="alpha", amount=1)
+        cr = ChangeRequestField(
+            content_type=ct(),
+            object_id=sample.pk,
+            field_name="name",
+            change_type=ChangeTypeChoices.UPDATE,
+        )
+        assert str(cr) == f"{sample} name"
+
+    def test_update_str_falls_back_to_the_model_when_the_target_is_gone(self):
+        cr = ChangeRequestField(
+            content_type=ct(),
+            object_id=404,
+            field_name="name",
+            change_type=ChangeTypeChoices.UPDATE,
+        )
+        assert str(cr) == f"deleted {ct().name} #404 name"
 
 
 @pytest.mark.django_db

@@ -19,7 +19,7 @@ from tests.helpers import (
     request_as,
 )
 from tests.models import Sample, Team
-from tests.test_admin.helpers import media_files
+from tests.test_admin.test_helpers import media_files
 
 
 @pytest.mark.django_db
