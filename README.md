@@ -248,8 +248,9 @@ same view permission as the changelist; no setting.
 - **Needs attention** — up to five oldest requests past the last age bucket, each
   linking to its own change form. **My queue** sits beside it with the requests
   locked to you.
-- **By assignee / By target model / By age** — slice tables; every row links to the
+- **By assignee / By target model / By age** — slice tables; each row links to the
   changelist filtered to that slice. Both nominal tables fold the tail into one row,
+  which stays plain text — it spans several slices, so no single filter fits it —
   and **By assignee** pins `Unclaimed` on top with a marker of its own. Age buckets do
   not overlap (under 1 day, 1–3, 3–7, over 7); the first three step one ramp, the last
   is flagged in the critical colour and says `needs attention`.
