@@ -373,7 +373,7 @@ class QueueDashboard:
 
         Returns:
             One `(label, filter, querystring)` triple per bucket; the first bucket has no
-            lower edge in time and the last one no upper edge.
+            upper edge in time and the last one no lower edge.
         """
         windows = []
         previous: int | None = None
