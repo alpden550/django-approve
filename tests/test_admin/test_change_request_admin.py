@@ -7,6 +7,7 @@ from django.test import override_settings
 from mixer.backend.django import mixer
 
 from django_approve.admin.change_request import ChangeRequestFieldAdmin
+from django_approve.admin.filters import AssigneeFilter
 from django_approve.cons import ChangeTypeChoices
 from django_approve.models import ChangeRequestField
 from django_approve.serializers import serialize_object
@@ -24,7 +25,7 @@ class TestChangeRequestFieldAdminFilters:
         assert ("created", admin.DateFieldListFilter) in change_admin.list_filter
 
     def test_assignee_is_filterable(self, change_admin):
-        assert "assignee" in change_admin.list_filter
+        assert ("assignee", AssigneeFilter) in change_admin.list_filter
 
     @pytest.mark.parametrize("lookup", ["assignee__id__exact", "assignee__isnull"])
     def test_changelist_allows_the_assignee_lookups(self, change_admin, lookup):
@@ -32,6 +33,61 @@ class TestChangeRequestFieldAdminFilters:
 
     def test_configuration_passes_admin_checks(self, change_admin):
         assert change_admin.check() == []
+
+
+@pytest.mark.django_db
+class TestAssigneeFilterChoices:
+    @pytest.fixture
+    def change_admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    @staticmethod
+    def _offered(change_admin) -> list[str]:
+        field = ChangeRequestField._meta.get_field("assignee")
+        list_filter = AssigneeFilter(
+            field,
+            request_as(None),
+            {},
+            ChangeRequestField,
+            change_admin,
+            "assignee",
+        )
+        return [str(label) for _, label in list_filter.lookup_choices]
+
+    @staticmethod
+    def _in_group(name="Approvals", *, is_active=True):
+        user = mixer.blend("auth.User", is_staff=False, is_active=is_active)
+        user.groups.add(Group.objects.get_or_create(name=name)[0])
+        return user
+
+    def test_staff_user_is_offered(self, change_admin):
+        user = mixer.blend("auth.User", is_staff=True, is_active=True)
+        assert str(user) in self._offered(change_admin)
+
+    def test_group_member_is_offered(self, change_admin):
+        user = self._in_group()
+        assert str(user) in self._offered(change_admin)
+
+    def test_plain_user_is_not_offered(self, change_admin):
+        user = mixer.blend("auth.User", is_staff=False, is_active=True)
+        assert str(user) not in self._offered(change_admin)
+
+    def test_inactive_reviewer_is_not_offered(self, change_admin):
+        user = self._in_group(is_active=False)
+        assert str(user) not in self._offered(change_admin)
+
+    def test_staff_group_member_is_offered_once(self, change_admin):
+        user = mixer.blend("auth.User", is_staff=True, is_active=True)
+        user.groups.add(Group.objects.get_or_create(name="Approvals")[0])
+        assert self._offered(change_admin).count(str(user)) == 1
+
+    @override_settings(APPROVE_GROUP_NAME="Reviewers")
+    def test_group_name_setting_is_honoured(self, change_admin):
+        renamed = self._in_group(name="Reviewers")
+        default_named = self._in_group(name="Approvals")
+        offered = self._offered(change_admin)
+        assert str(renamed) in offered
+        assert str(default_named) not in offered
 
 
 @pytest.mark.django_db

@@ -13,7 +13,7 @@ from django.urls import URLPattern, path, reverse
 from django.utils import timezone
 
 from django_approve.admin.dashboard import QueueDashboard
-from django_approve.admin.filters import TargetModelFilter
+from django_approve.admin.filters import AssigneeFilter, TargetModelFilter
 from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.exceptions import ConflictError, SelfApprovalError
@@ -47,7 +47,13 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         "requested_by",
         "approved_by",
     )
-    list_filter = ("status", "change_type", "assignee", TargetModelFilter, ("created", admin.DateFieldListFilter))
+    list_filter = (
+        "status",
+        "change_type",
+        ("assignee", AssigneeFilter),
+        TargetModelFilter,
+        ("created", admin.DateFieldListFilter),
+    )
     readonly_fields = (
         "created",
         "content_type",
