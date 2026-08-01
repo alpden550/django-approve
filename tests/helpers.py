@@ -4,6 +4,7 @@ from django.test import RequestFactory
 
 from django_approve.admin.mixins import ApprovalAdminMixin
 from django_approve.cons import ApprovalStatusChoices
+from tests.models import OrderLine
 
 S = ApprovalStatusChoices
 
@@ -21,6 +22,14 @@ class WidgetAdmin(ApprovalAdminMixin, admin.ModelAdmin):
 
 class TeamAdmin(ApprovalAdminMixin, admin.ModelAdmin):
     pass
+
+
+class OrderLineInline(admin.TabularInline):
+    model = OrderLine
+
+
+class OrderAdmin(ApprovalAdminMixin, admin.ModelAdmin):
+    inlines = [OrderLineInline]
 
 
 class FakeForm:
