@@ -1,13 +1,16 @@
 from collections import Counter
+from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from django.contrib import messages
 from django.contrib.admin.actions import delete_selected
+from django.contrib.admin.options import InlineModelAdmin
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Model
 from django.db.models.fields.files import FileField
+from django.forms.formsets import BaseFormSet
 from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 
@@ -36,6 +39,28 @@ if TYPE_CHECKING:
     from django.contrib import admin
 
     _Base = admin.ModelAdmin
+
+INLINE_ON_CREATE_ERROR = (
+    "Inline rows are not supported when creation requires approval: submit the object first, "
+    "then add the rows once the create request is approved."
+)
+
+
+def _refuse_inline_rows_on_create(formset_class: type[BaseFormSet]) -> type[BaseFormSet]:
+    """Wrap an add-form inline formset so filled rows fail validation instead of being lost.
+
+    A diverted create writes no parent, so `save_related` never saves the rows and they have
+    nowhere to go. Failing validation here re-renders the add form with the typed data still
+    in it and files no request at all.
+    """
+
+    class CreateGuardFormSet(formset_class):
+        def clean(self) -> None:
+            super().clean()
+            if self.has_changed():
+                raise ValidationError(INLINE_ON_CREATE_ERROR)
+
+    return CreateGuardFormSet
 
 
 class ApprovalAdminMixin(_Base):
@@ -344,6 +369,15 @@ class ApprovalAdminMixin(_Base):
             )
         return actions
 
+    def get_formsets_with_inlines(
+        self,
+        request,
+        obj: Model | None = None,
+    ) -> Iterator[tuple[type[BaseFormSet], InlineModelAdmin]]:
+        diverts_create = obj is None and self._tracks_create(self.model)
+        for formset_class, inline in super().get_formsets_with_inlines(request, obj):
+            yield (_refuse_inline_rows_on_create(formset_class) if diverts_create else formset_class), inline
+
     def save_related(self, request, form, formsets, change) -> None:
         if getattr(request, "_approval_diverted", False):
             return
@@ -373,6 +407,11 @@ class ApprovalAdminMixin(_Base):
         formsets,
         add=False,  # noqa: FBT002
     ):  # pyrefly: ignore [bad-override]
+        # Django's builder reads `formset.new_objects`, set only by the `formset.save()` a
+        # diverted create never reaches; the message is discarded by `log_addition` anyway.
+        if getattr(request, "_approval_diverted", False):
+            return []
+
         # Django builds the change message from form.changed_data regardless of what was
         # actually persisted, so a diverted (reverted) field would otherwise show as changed.
         # Hide the diverted names for the duration of the call, then restore them.

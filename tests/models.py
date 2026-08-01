@@ -41,3 +41,13 @@ class Team(models.Model):
 class Photo(models.Model):
     caption = models.CharField(max_length=50)
     image = models.ImageField(upload_to="images/", null=True, blank=True)
+
+
+class Order(models.Model):
+    number = models.CharField(max_length=20)
+
+
+class OrderLine(models.Model):
+    order = models.ForeignKey(Order, on_delete=models.CASCADE)
+    sku = models.CharField(max_length=20)
+    price = models.DecimalField(max_digits=10, decimal_places=2)

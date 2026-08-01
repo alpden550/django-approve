@@ -306,6 +306,16 @@ can gate creation with an empty tracked-fields list.
 - Pending creates are deduplicated by identical payload across all users
   (`(content_type, payload_hash)` partial-unique lock); different objects are
   independent requests.
+- **Inline rows can't be filed together with the object.** Nothing is written at
+  submit time, so the rows would have no parent to attach to. Filling an inline
+  on the add form fails validation and asks you to submit the object first and
+  add the rows once it is approved — nothing typed is lost, and no request is
+  filed. An inline with `validate_min` therefore makes the model uncreatable
+  through the admin while track create is on.
+
+Inline rows on the **change** form are a different matter: they are written
+straight to the database and approval does not cover them at all, whatever the
+child model's own tracked fields say.
 
 ## Delete approval
 
