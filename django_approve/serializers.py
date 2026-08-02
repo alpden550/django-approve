@@ -9,7 +9,7 @@ from django.db.models import Field, Model
 from django.db.models.fields.files import FileField
 
 from django_approve.cons import ChangeTypeChoices
-from django_approve.fields import get_m2m_fields, get_scalar_fields
+from django_approve.fields import get_m2m_fields, get_row_set_fields, get_scalar_fields
 from django_approve.files import stage_file_value
 
 if TYPE_CHECKING:
@@ -131,8 +131,8 @@ def serialize_object(
 
 
 def deserialize_object(model: type[Model], payload: dict[str, Any]) -> dict[str, Any]:
-    m2m_fields = set(get_m2m_fields(model))
-    return {name: deserialize_value(model, name, raw) for name, raw in payload.items() if name not in m2m_fields}
+    excluded = set(get_m2m_fields(model)) | set(get_row_set_fields(model))
+    return {name: deserialize_value(model, name, raw) for name, raw in payload.items() if name not in excluded}
 
 
 def compute_payload_hash(payload: dict[str, Any]) -> str:

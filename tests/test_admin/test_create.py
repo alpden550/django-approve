@@ -49,6 +49,7 @@ class TestApprovalAdminMixinCreate:
         request = request_as(maker)
 
         widget_admin.save_model(request, obj, form, change=False)
+        widget_admin.save_related(request, form, formsets=[], change=False)
 
         assert obj.pk is None
         assert not Widget.objects.exists()
@@ -98,8 +99,11 @@ class TestApprovalAdminMixinCreate:
             track_create=True,
         )
         obj = self._unsaved_widget()
+        request = request_as(maker)
+        form = FakeForm([], {})
 
-        widget_admin.save_model(request_as(maker), obj, FakeForm([], {}), change=False)
+        widget_admin.save_model(request, obj, form, change=False)
+        widget_admin.save_related(request, form, formsets=[], change=False)
 
         assert obj.pk is None
         assert not Widget.objects.exists()
@@ -121,8 +125,10 @@ class TestApprovalAdminMixinCreate:
             requested_by=mixer.blend("auth.User"),
         )
         request = request_as(maker)
+        form = FakeForm([], {})
 
-        widget_admin.save_model(request, self._unsaved_widget(), form=FakeForm([], {}), change=False)
+        widget_admin.save_model(request, self._unsaved_widget(), form=form, change=False)
+        widget_admin.save_related(request, form, formsets=[], change=False)
 
         assert ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.CREATE).count() == 1
         warnings = [m.message for m in request._messages]
@@ -170,8 +176,10 @@ class TestApprovalAdminMixinCreate:
         sample_admin = SampleAdmin(Sample, AdminSite())
         obj = Sample(name="s", amount=1, owner=maker)  # required `attachment` empty -> full_clean rejects
         request = request_as(maker)
+        form = FakeForm([], {})
 
-        sample_admin.save_model(request, obj, FakeForm([], {}), change=False)
+        sample_admin.save_model(request, obj, form, change=False)
+        sample_admin.save_related(request, form, formsets=[], change=False)
 
         assert not ChangeRequestField.objects.filter(change_type=ChangeTypeChoices.CREATE).exists()
         assert request._approval_error is True
@@ -215,7 +223,9 @@ class TestApprovalAdminMixinCreateFile:
         obj.attachment = SimpleUploadedFile("doc.txt", b"data")
 
         request = request_as(maker)
-        sample_admin.save_model(request, obj, FakeForm([], {}), change=False)
+        form = FakeForm([], {})
+        sample_admin.save_model(request, obj, form, change=False)
+        sample_admin.save_related(request, form, formsets=[], change=False)
 
         cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.CREATE)
         field = Sample._meta.get_field("attachment")
@@ -228,7 +238,10 @@ class TestApprovalAdminMixinCreateFile:
         sample_admin = self._tracked_sample_admin(monkeypatch)
         obj = Sample(name="s", amount=1, owner=maker)
         obj.attachment = SimpleUploadedFile("doc.txt", b"data")
-        sample_admin.save_model(request_as(maker), obj, FakeForm([], {}), change=False)
+        request = request_as(maker)
+        form = FakeForm([], {})
+        sample_admin.save_model(request, obj, form, change=False)
+        sample_admin.save_related(request, form, formsets=[], change=False)
         cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.CREATE)
         checker = mixer.blend("auth.User")
 
@@ -247,8 +260,10 @@ class TestApprovalAdminMixinCreateFile:
         obj = Sample(name="s", owner=maker)  # required `amount` missing -> full_clean fails
         obj.attachment = SimpleUploadedFile("bad.txt", b"bad")
         request = request_as(maker)
+        form = FakeForm([], {})
 
-        sample_admin.save_model(request, obj, FakeForm([], {}), change=False)
+        sample_admin.save_model(request, obj, form, change=False)
+        sample_admin.save_related(request, form, formsets=[], change=False)
 
         assert media_files() == before
         assert request._approval_error is True
@@ -287,6 +302,7 @@ class TestApprovalAdminMixinCreateM2M:
         request = request_as(maker)
 
         team_admin.save_model(request, obj, form, change=False)
+        team_admin.save_related(request, form, formsets=[], change=False)
 
         assert obj.pk is None
         assert not Team.objects.exists()
@@ -299,6 +315,7 @@ class TestApprovalAdminMixinCreateM2M:
         request = request_as(maker)
 
         team_admin.save_model(request, obj, form, change=False)
+        team_admin.save_related(request, form, formsets=[], change=False)
 
         cr = ChangeRequestField.objects.get(change_type=ChangeTypeChoices.CREATE)
         assert cr.payload["tags"] == []

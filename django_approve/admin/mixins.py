@@ -17,7 +17,9 @@ from django.urls import reverse
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.fields import (
     get_m2m_fields,
+    get_row_set_fields,
     get_tracked_fields,
+    resolve_row_set_rel,
     tracks_create,
     tracks_delete,
 )
@@ -29,6 +31,7 @@ from django_approve.serializers import (
     resolve_display_value,
     serialize_m2m_value,
     serialize_object,
+    serialize_row_set,
     serialize_value,
 )
 from django_approve.services import build_create_instance
@@ -146,7 +149,8 @@ class ApprovalAdminMixin(_Base):
     def save_model(self, request, obj, form, change) -> None:
         if not change:
             if self._tracks_create(obj.__class__):
-                self._divert_create(request, obj, form)
+                request._approval_diverted = True
+                request._pending_create = (obj, form)
                 return
             super().save_model(request, obj, form, change)
             return
@@ -232,12 +236,45 @@ class ApprovalAdminMixin(_Base):
     def _tracks_delete(model: type[Model]) -> bool:
         return registry.is_registered(model) and tracks_delete(model)
 
-    def _divert_create(self, request, obj, form) -> None:
-        request._approval_diverted = True
+    @staticmethod
+    def _row_set_names_by_child(model: type[Model]) -> dict[tuple[type[Model], str], str]:
+        """Map (child model, FK field name) -> `rel.name`, for matching formsets to payload keys."""
+        names: dict[tuple[type[Model], str], str] = {}
+        for name in get_row_set_fields(model):
+            rel = resolve_row_set_rel(model, name)
+            if rel is not None:
+                names[(rel.related_model, rel.field.name)] = name
+        return names
+
+    @classmethod
+    def _row_set_create_payload(cls, model: type[Model], formsets) -> dict[str, list[dict]]:
+        """Collect every touched row, keyed by `rel.name`, for a create's payload.
+
+        All rows go in regardless of `tracked_fields`: `track_create` already
+        snapshots the object whole. A formset without `.fk` (generic-inline,
+        custom `through`) never reaches here — `get_formsets_with_inlines`
+        refuses it before the form can be submitted.
+        """
+        row_set_names = cls._row_set_names_by_child(model)
+
+        payload: dict[str, list[dict]] = {}
+        for formset in formsets:
+            fk = getattr(formset, "fk", None)
+            if fk is None:
+                continue
+            name = row_set_names.get((formset.model, fk.name))
+            if name is None:
+                continue
+            rows = [row_form.instance for row_form in formset.forms if row_form.has_changed()]
+            payload[name] = serialize_row_set(formset.model, rows, fk_name=fk.name)
+        return payload
+
+    def _divert_create(self, request, obj, form, formsets) -> None:
         m2m_values = {
             name: form.cleaned_data[name] for name in get_m2m_fields(obj.__class__) if name in form.cleaned_data
         }
         payload = serialize_object(obj.__class__, obj, m2m_values=m2m_values)
+        payload.update(self._row_set_create_payload(obj.__class__, formsets))
         try:
             build_create_instance(obj.__class__, payload)
         except (ValidationError, ObjectDoesNotExist) as exc:
@@ -376,10 +413,15 @@ class ApprovalAdminMixin(_Base):
     ) -> Iterator[tuple[type[BaseFormSet], InlineModelAdmin]]:
         diverts_create = obj is None and self._tracks_create(self.model)
         for formset_class, inline in super().get_formsets_with_inlines(request, obj):
-            yield (_refuse_inline_rows_on_create(formset_class) if diverts_create else formset_class), inline
+            refuses = diverts_create and getattr(formset_class, "fk", None) is None
+            yield (_refuse_inline_rows_on_create(formset_class) if refuses else formset_class), inline
 
     def save_related(self, request, form, formsets, change) -> None:
         if getattr(request, "_approval_diverted", False):
+            pending_create = getattr(request, "_pending_create", None)
+            if pending_create is not None:
+                obj, create_form = pending_create
+                self._divert_create(request, obj, create_form, formsets)
             return
         super().save_related(request, form, formsets, change)
 

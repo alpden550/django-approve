@@ -1,10 +1,11 @@
 from django.contrib import admin
+from django.contrib.contenttypes.admin import GenericTabularInline
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.test import RequestFactory
 
 from django_approve.admin.mixins import ApprovalAdminMixin
 from django_approve.cons import ApprovalStatusChoices
-from tests.models import OrderLine
+from tests.models import OrderComment, OrderLine
 
 S = ApprovalStatusChoices
 
@@ -30,6 +31,16 @@ class OrderLineInline(admin.TabularInline):
 
 class OrderAdmin(ApprovalAdminMixin, admin.ModelAdmin):
     inlines = [OrderLineInline]
+
+
+class OrderCommentInline(GenericTabularInline):
+    model = OrderComment
+
+
+class OrderWithGenericInlineAdmin(ApprovalAdminMixin, admin.ModelAdmin):
+    """A formset without `.fk` (generic-inline) — the refusal from 0.9.2 still applies here."""
+
+    inlines = [OrderCommentInline]
 
 
 class FakeForm:

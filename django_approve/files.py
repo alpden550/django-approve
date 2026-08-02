@@ -5,8 +5,11 @@ from django.db.models import Model
 from django.db.models.fields.files import FieldFile, FileField
 
 from django_approve.cons import ChangeTypeChoices
+from django_approve.fields import get_row_set_fields, resolve_row_set_rel
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from django_approve.models import ChangeRequestField
 
 
@@ -45,9 +48,22 @@ def _delete_field_file(model: type[Model], field_name: str, value: Any) -> None:
         field.storage.delete(value)
 
 
+def discard_row_files(model: type[Model], rows: "Iterable[dict[str, Any]]") -> None:
+    """Delete every staged file-field value across a row set's rows."""
+    for row in rows:
+        for name, value in row.items():
+            if name != "pk":
+                _delete_field_file(model, name, value)
+
+
 def discard_payload_files(model: type[Model], payload: dict[str, Any] | None) -> None:
-    """Delete every staged file-field value in a create/delete payload."""
+    """Delete every staged file-field value in a create/delete payload, including row sets."""
+    row_set_rels = {name: resolve_row_set_rel(model, name) for name in get_row_set_fields(model)}
     for name, value in (payload or {}).items():
+        rel = row_set_rels.get(name)
+        if rel is not None:
+            discard_row_files(rel.related_model, value or [])
+            continue
         _delete_field_file(model, name, value)
 
 

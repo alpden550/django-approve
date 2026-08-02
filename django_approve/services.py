@@ -10,6 +10,7 @@ from django.utils.text import capfirst
 from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.exceptions import ConflictError, SelfApprovalError
+from django_approve.fields import get_row_set_fields, resolve_row_set_rel
 from django_approve.serializers import (
     deserialize_m2m,
     deserialize_object,
@@ -20,6 +21,7 @@ from django_approve.serializers import (
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser
+    from django.db.models.fields.reverse_related import ManyToOneRel
 
     from django_approve.models import ChangeRequestField
 
@@ -135,6 +137,27 @@ def build_create_instance(model: type[models.Model], payload: dict[str, Any]) ->
     return obj
 
 
+def create_rows(parent: models.Model, rel: ManyToOneRel, rows: list[dict[str, Any]]) -> None:
+    """Create every row of a row set on `parent`, in the caller's transaction."""
+    child_model = rel.related_model
+    fk_name = rel.field.name
+    for row in rows:
+        kwargs = deserialize_object(child_model, {name: value for name, value in row.items() if name != "pk"})
+        kwargs[fk_name] = parent
+        instance = child_model(**kwargs)  # pyrefly: ignore [not-callable]
+        instance.full_clean(exclude=[fk_name])
+        instance.save()
+
+
+def _create_payload_rows(obj: models.Model, model: type[models.Model], payload: dict[str, Any]) -> None:
+    for name in get_row_set_fields(model):
+        if name not in payload:
+            continue
+        rel = resolve_row_set_rel(model, name)
+        if rel is not None:
+            create_rows(obj, rel, payload[name])
+
+
 @transaction.atomic
 def apply_create(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> None:
     _guard(change_request, reviewer)
@@ -146,6 +169,7 @@ def apply_create(change_request: ChangeRequestField, reviewer: AbstractBaseUser)
         obj.save()
         for name, related in deserialize_m2m(model, payload).items():
             getattr(obj, name).set(related)
+        _create_payload_rows(obj, model, payload)
     except ObjectDoesNotExist as exc:
         msg = "Create request references a target that no longer exists."
         raise ConflictError(msg) from exc
