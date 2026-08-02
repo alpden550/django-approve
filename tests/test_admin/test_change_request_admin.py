@@ -12,7 +12,7 @@ from django_approve.cons import ChangeTypeChoices
 from django_approve.models import ChangeRequestField
 from django_approve.serializers import serialize_object
 from tests.helpers import FakeForm, S, SampleAdmin, request_as
-from tests.models import Sample, Widget
+from tests.models import Order, Sample, Widget
 from tests.test_admin.test_helpers import pending_create, request_by, status_choices
 
 
@@ -289,6 +289,24 @@ class TestChangeRequestFieldAdminCreate:
 
         assert ContentType.objects.get_for_model(Widget).name in change_admin.summary(create_cr)
         assert "amount" in change_admin.summary(update_cr)
+
+    def test_summary_renders_a_row_set_update_as_a_count_not_json(self, change_admin):
+        order = mixer.blend(Order)
+        cr = mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Order),
+            object_id=order.pk,
+            field_name="orderline",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=[],
+            new_value={"added": [{"sku": "A"}], "changed": [], "removed": []},
+            status=S.PENDING,
+        )
+
+        summary = change_admin.summary(cr)
+
+        assert "{" not in summary
+        assert "+1" in summary
 
     def test_summary_survives_stale_content_type(self, change_admin):
         stale = ContentType.objects.create(app_label="ghost", model="ghost")

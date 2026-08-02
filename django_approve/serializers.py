@@ -7,9 +7,15 @@ from django.core.exceptions import FieldDoesNotExist
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Field, Model
 from django.db.models.fields.files import FileField
+from django.db.models.fields.reverse_related import ManyToOneRel
 
 from django_approve.cons import ChangeTypeChoices
-from django_approve.fields import get_m2m_fields, get_row_set_fields, get_scalar_fields
+from django_approve.fields import (
+    get_m2m_fields,
+    get_row_set_fields,
+    get_scalar_fields,
+    resolve_row_set_rel,
+)
 from django_approve.files import stage_file_value
 
 if TYPE_CHECKING:
@@ -154,21 +160,24 @@ def _resolve_m2m_display(related_model: type[Model], raw: Any) -> Any:
     return ", ".join(labels.get(pk, f"id={pk} (deleted)") for pk in raw)
 
 
+def _resolve_field(model: type[Model], field_name: str) -> Field | None:
+    try:
+        return model._meta.get_field(field_name)  # pyrefly: ignore [bad-return]
+    except FieldDoesNotExist:
+        return None
+
+
 def resolve_display_value(model: type[Model] | None, field_name: str, raw: Any) -> Any:
     """Resolve a stored FK/M2M value (pk, or list of pks) to a human-readable label.
 
     Falls back to the raw stored value whenever resolution isn't possible: no model
     (e.g. the request's content type was deleted), an unknown/renamed field, or a
     non-relation field. A related object deleted since the request was made is shown
-    as `id=<pk> (deleted)` instead of being silently dropped.
+    as `id=<pk> (deleted)` instead of being silently dropped. A row set's value is a
+    list of row dicts, not a pk (or list of pks), so it is printed raw too.
     """
-    if model is None:
-        return raw
-    try:
-        field: Field = model._meta.get_field(field_name)  # pyrefly: ignore [bad-assignment]
-    except FieldDoesNotExist:
-        return raw
-    if not field.is_relation or field.related_model is None:
+    field = _resolve_field(model, field_name) if model is not None else None
+    if field is None or type(field) is ManyToOneRel or not field.is_relation or field.related_model is None:
         return raw
 
     if field.many_to_many:
@@ -193,11 +202,21 @@ def _describe_payload(change_request: "ChangeRequestField", model_cls: type[Mode
     return f"{sign} {model} ({items})"
 
 
+def describe_row_set(rel: ManyToOneRel, old_value: Any, new_value: Any) -> str:
+    """Summarize a row set's touched rows as `{label}: +added, ~changed, −removed`."""
+    touched = new_value or {}
+    added = len(touched.get("added", []))
+    changed = len(touched.get("changed", []))
+    removed = len(touched.get("removed", []))
+    return f"{rel.related_model._meta.verbose_name_plural}: +{added}, ~{changed}, −{removed}"
+
+
 def describe_change(change_request: "ChangeRequestField") -> str:
     """Human-readable one-line summary of a change request, untruncated.
 
-    Creates read `+ {model} ({items})`, deletions `− {model} ({items})` and
-    updates `{field}: {old} → {new}`, with FK/M2M values resolved to labels.
+    Creates read `+ {model} ({items})`, deletions `− {model} ({items})`, row-set
+    updates `{label}: +added, ~changed, −removed`, and other updates
+    `{field}: {old} → {new}`, with FK/M2M values resolved to labels.
     """
     model_cls = change_request.target_model
 
@@ -205,6 +224,10 @@ def describe_change(change_request: "ChangeRequestField") -> str:
         return _describe_payload(change_request, model_cls, "+")
     if change_request.change_type == ChangeTypeChoices.DELETE:
         return _describe_payload(change_request, model_cls, "−")
+
+    rel = resolve_row_set_rel(model_cls, change_request.field_name) if model_cls is not None else None
+    if rel is not None:
+        return describe_row_set(rel, change_request.old_value, change_request.new_value)
 
     old = resolve_display_value(model_cls, change_request.field_name, change_request.old_value)
     new = resolve_display_value(model_cls, change_request.field_name, change_request.new_value)
