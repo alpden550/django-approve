@@ -11,6 +11,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Model
 from django.db.models.fields.files import FileField
 from django.forms.formsets import BaseFormSet
+from django.forms.models import _get_foreign_key
 from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 
@@ -91,6 +92,39 @@ class ApprovalAdminMixin(_Base):
     def _locked_fields(self, obj: Model | None) -> set[str]:
         return set(self._pending_qs(obj).values_list("field_name", flat=True))
 
+    def _locked_row_sets(self, obj: Model | None) -> set[str]:
+        """Row-set field names (`rel.name`) with a pending request against `obj`."""
+        if obj is None:
+            return set()
+        row_set_names = set(get_row_set_fields(obj.__class__))
+        return self._locked_fields(obj) & row_set_names
+
+    @staticmethod
+    def _row_set_parent_lock(field, parent_id) -> bool:
+        related_model = field.related_model
+        rel_name = field.remote_field.name  # pyrefly: ignore [missing-attribute]
+        if rel_name not in get_row_set_fields(related_model):
+            return False
+        return ChangeRequestField.objects.filter(
+            content_type=ContentType.objects.get_for_model(related_model),
+            object_id=parent_id,
+            field_name=rel_name,
+            status=ApprovalStatusChoices.PENDING,
+        ).exists()
+
+    @classmethod
+    def _has_pending_parent_row_set(cls, obj: Model | None) -> bool:
+        """True if `obj` is a row-set child whose parent has a pending request covering it."""
+        if obj is None or obj.pk is None:
+            return False
+        for field in obj.__class__._meta.fields:  # pyrefly: ignore [missing-attribute]
+            if not field.is_relation or not field.many_to_one or field.related_model is None:
+                continue
+            parent_id = getattr(obj, field.attname)
+            if parent_id is not None and cls._row_set_parent_lock(field, parent_id):
+                return True
+        return False
+
     def _has_pending_delete(self, obj: Model | None) -> bool:
         if obj is None or obj.pk is None:
             return False
@@ -136,7 +170,7 @@ class ApprovalAdminMixin(_Base):
 
     def get_readonly_fields(self, request, obj=None):
         readonly = list(super().get_readonly_fields(request, obj))
-        if self._has_pending_delete(obj):
+        if self._has_pending_delete(obj) or self._has_pending_parent_row_set(obj):
             frozen = [
                 field.name
                 for field in obj.__class__._meta.concrete_fields  # pyrefly: ignore [missing-attribute]
@@ -144,7 +178,12 @@ class ApprovalAdminMixin(_Base):
             ]
             readonly += [name for name in frozen if name not in readonly]
             return tuple(readonly)
-        readonly += [name for name in sorted(self._locked_fields(obj)) if name not in readonly]
+        # Row-set names (`rel.name`) aren't real form fields on this model; they only
+        # exist to lock the child inline, so they're excluded here to avoid a bogus
+        # readonly entry on the parent's own change form.
+        row_set_names = set(get_row_set_fields(obj.__class__)) if obj is not None else set()
+        locked = self._locked_fields(obj) - row_set_names
+        readonly += [name for name in sorted(locked) if name not in readonly]
         return tuple(readonly)
 
     def save_model(self, request, obj, form, change) -> None:
@@ -407,13 +446,38 @@ class ApprovalAdminMixin(_Base):
             )
         return actions
 
+    @staticmethod
+    def _inline_fk_name(inline: InlineModelAdmin) -> str | None:
+        fk = _get_foreign_key(inline.parent_model, inline.model, fk_name=inline.fk_name, can_fail=True)
+        return fk.name if fk is not None else None
+
+    @staticmethod
+    def _freeze_inline(inline: InlineModelAdmin) -> None:
+        """Make an inline's formset readonly: no new rows, no deletions, fields shown but not editable."""
+        inline.can_delete = False
+        inline.max_num = 0
+        inline.extra = 0
+        inline.readonly_fields = [  # pyrefly: ignore [read-only]
+            field.name
+            for field in inline.model._meta.fields  # pyrefly: ignore [missing-attribute]
+            if field.editable and not field.primary_key
+        ]
+
     def get_formsets_with_inlines(
         self,
         request,
         obj: Model | None = None,
     ) -> Iterator[tuple[type[BaseFormSet], InlineModelAdmin]]:
         diverts_create = obj is None and self._tracks_create(self.model)
-        for formset_class, inline in super().get_formsets_with_inlines(request, obj):
+        locked = self._locked_row_sets(obj)
+        row_set_names = self._row_set_names_by_child(self.model)
+
+        for inline in self.get_inline_instances(request, obj):
+            fk_name = self._inline_fk_name(inline)
+            if fk_name is not None and row_set_names.get((inline.model, fk_name)) in locked:
+                self._freeze_inline(inline)
+
+            formset_class = inline.get_formset(request, obj)
             refuses = diverts_create and getattr(formset_class, "fk", None) is None
             yield (_refuse_inline_rows_on_create(formset_class) if refuses else formset_class), inline
 
