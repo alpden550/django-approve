@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, models, transaction
+from django.db.models.fields.reverse_related import ManyToOneRel
 from django.utils.text import capfirst
 
 from django_approve.config import conf
@@ -16,12 +17,12 @@ from django_approve.serializers import (
     deserialize_object,
     deserialize_value,
     serialize_m2m_value,
+    serialize_row,
     serialize_value,
 )
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser
-    from django.db.models.fields.reverse_related import ManyToOneRel
 
     from django_approve.models import ChangeRequestField
 
@@ -95,6 +96,64 @@ def _apply_m2m_field(change_request: ChangeRequestField, obj: models.Model, fiel
     _log_target_action(change_request, obj, CHANGE, [{"changed": {"fields": [capfirst(field.verbose_name)]}}])
 
 
+def _touched_row_pks(new_value: dict[str, Any]) -> set[Any]:
+    return {row["pk"] for row in new_value.get("changed", [])} | set(new_value.get("removed", []))
+
+
+def _guard_row_set_conflicts(
+    rel: ManyToOneRel,
+    old_rows: dict[Any, dict[str, Any]],
+    touched_instances: dict[Any, models.Model],
+    touched_pks: set[Any],
+) -> None:
+    for pk in touched_pks:
+        instance = touched_instances.get(pk)
+        current = serialize_row(rel.related_model, instance, fk_name=rel.field.name) if instance is not None else None
+        if current != old_rows.get(pk):
+            msg = f"Row {pk} of '{rel.name}' changed since the request was made."
+            raise ConflictError(msg)
+
+
+def apply_row_set(change_request: ChangeRequestField, obj: models.Model, rel: ManyToOneRel) -> None:
+    """Apply a row set's touched rows: create the added, update the changed, delete the removed.
+
+    The conflict check only looks at touched rows (`new_value`'s `changed`/`removed` pks) against
+    their `old_value` snapshot — an untouched row edited by someone else since the request was
+    made isn't a conflict.
+    """
+    child_model = rel.related_model
+    fk_name = rel.field.name
+    old_rows = {row["pk"]: row for row in (change_request.old_value or []) if "pk" in row}
+    new_value: dict[str, Any] = change_request.new_value or {}
+    changed_rows = new_value.get("changed", [])
+    removed_pks = new_value.get("removed", [])
+    touched_pks = _touched_row_pks(new_value)
+
+    touched_instances = {
+        instance.pk: instance
+        for instance in child_model._default_manager.select_for_update().filter(
+            pk__in=touched_pks,
+            **{fk_name: obj.pk},
+        )
+    }
+    _guard_row_set_conflicts(rel, old_rows, touched_instances, touched_pks)
+
+    for pk in removed_pks:
+        touched_instances[pk].delete()
+
+    for row in changed_rows:
+        instance = touched_instances[row["pk"]]
+        kwargs = deserialize_object(child_model, {name: value for name, value in row.items() if name != "pk"})
+        for name, value in kwargs.items():
+            setattr(instance, name, value)
+        instance.full_clean(exclude=[fk_name])
+        instance.save()
+
+    create_rows(obj, rel, new_value.get("added", []))
+
+    _log_target_action(change_request, obj, CHANGE, [{"changed": {"fields": [capfirst(rel.name)]}}])
+
+
 @transaction.atomic
 def apply_field(change_request: ChangeRequestField, reviewer: AbstractBaseUser) -> None:
     _guard(change_request, reviewer)
@@ -103,6 +162,9 @@ def apply_field(change_request: ChangeRequestField, reviewer: AbstractBaseUser) 
     obj = _lock_target(target_cls, change_request.object_id, change_request.field_name)
 
     field = target_cls._meta.get_field(change_request.field_name)
+    if type(field) is ManyToOneRel:
+        apply_row_set(change_request, obj, field)
+        return
     if field.many_to_many:
         _apply_m2m_field(change_request, obj, field)
         return

@@ -27,6 +27,7 @@ from django_approve.files import discard_payload_files, stage_file_value
 from django_approve.models import ChangeRequestField
 from django_approve.registry import registry
 from django_approve.serializers import (
+    collect_row_changes,
     compute_payload_hash,
     resolve_display_value,
     serialize_m2m_value,
@@ -416,6 +417,79 @@ class ApprovalAdminMixin(_Base):
             refuses = diverts_create and getattr(formset_class, "fk", None) is None
             yield (_refuse_inline_rows_on_create(formset_class) if refuses else formset_class), inline
 
+    @staticmethod
+    def _create_row_set_pending(request, obj, name: str, old_value, new_value) -> bool:
+        """Create a pending request for one touched row set; return False if one already exists.
+
+        Same per-object pending lock as `_create_pending`, keyed by `field_name = rel.name`.
+        """
+        try:
+            with transaction.atomic():
+                change_request = ChangeRequestField.objects.create(
+                    content_type=ContentType.objects.get_for_model(obj.__class__),
+                    object_id=obj.pk,
+                    field_name=name,
+                    change_type=ChangeTypeChoices.UPDATE,
+                    old_value=old_value,
+                    new_value=new_value,
+                    status=ApprovalStatusChoices.PENDING,
+                    requested_by=request.user,
+                )
+        except IntegrityError:
+            return False
+        emit_on_commit(request_created, change_request)
+        return True
+
+    def _divert_one_row_set(self, request, obj, formset, name: str) -> bool | None:
+        """File a pending request for one touched row set; None if nothing on it was touched."""
+        fk = formset.fk
+        touched = collect_row_changes(formset)
+        if not any(touched.values()):
+            return None
+        current_rows = formset.model._default_manager.filter(**{fk.name: obj.pk})
+        old_value = serialize_row_set(formset.model, current_rows, fk_name=fk.name)
+        return self._create_row_set_pending(request, obj, name, old_value, touched)
+
+    def _row_set_message(self, request, submitted: list[str], conflicted: list[str]) -> None:
+        if submitted:
+            self.message_user(request, f"Submitted for approval: {', '.join(submitted)}")
+        if conflicted:
+            self.message_user(
+                request,
+                f"Already awaiting approval, not resubmitted: {', '.join(conflicted)}",
+                level=messages.WARNING,
+            )
+
+    def _divert_row_sets(self, request, form, formsets) -> set:
+        """Divert every touched, tracked row-set formset to a pending request.
+
+        An untracked row set, or a tracked one nothing was touched on, is left for
+        `save_formset` to write straight to the database. Returns the formsets that
+        were diverted, so `save_formset` can skip re-persisting them directly.
+        """
+        obj = form.instance
+        tracked = set(get_tracked_fields(obj.__class__))
+        row_set_names = self._row_set_names_by_child(obj.__class__)
+
+        diverted = set()
+        submitted: list[str] = []
+        conflicted: list[str] = []
+        for formset in formsets:
+            fk = getattr(formset, "fk", None)
+            if fk is None:
+                continue
+            name = row_set_names.get((formset.model, fk.name))
+            if name is None or name not in tracked:
+                continue
+            created = self._divert_one_row_set(request, obj, formset, name)
+            if created is None:
+                continue
+            diverted.add(formset)
+            (submitted if created else conflicted).append(name)
+
+        self._row_set_message(request, submitted, conflicted)
+        return diverted
+
     def save_related(self, request, form, formsets, change) -> None:
         if getattr(request, "_approval_diverted", False):
             pending_create = getattr(request, "_pending_create", None)
@@ -423,7 +497,14 @@ class ApprovalAdminMixin(_Base):
                 obj, create_form = pending_create
                 self._divert_create(request, obj, create_form, formsets)
             return
+        if change:
+            request._diverted_row_set_formsets = self._divert_row_sets(request, form, formsets)
         super().save_related(request, form, formsets, change)
+
+    def save_formset(self, request, form, formset, change) -> None:
+        if formset in getattr(request, "_diverted_row_set_formsets", ()):
+            return
+        super().save_formset(request, form, formset, change)
 
     def log_addition(self, request, obj, message):  # pyrefly: ignore [bad-override]
         if getattr(request, "_approval_diverted", False):

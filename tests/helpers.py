@@ -48,6 +48,9 @@ class FakeForm:
         self.changed_data = changed_data
         self.cleaned_data = cleaned_data
 
+    def save_m2m(self) -> None:
+        pass
+
 
 def _authenticated(request, user):
     request.user = user
