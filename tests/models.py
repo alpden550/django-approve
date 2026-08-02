@@ -51,6 +51,7 @@ class OrderLine(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE)
     sku = models.CharField(max_length=20)
     price = models.DecimalField(max_digits=10, decimal_places=2)
+    receipt = models.FileField(upload_to="receipts/", blank=True)
 
 
 class OrderNote(models.Model):

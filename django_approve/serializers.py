@@ -68,6 +68,18 @@ def _serialize_scalar(model: type[Model], instance: Model, name: str) -> Any:
     return serialize_value(model, name, value)
 
 
+def serialize_row(model: type[Model], instance: Model, *, fk_name: str) -> dict[str, Any]:
+    """Serialize one row of a row set: scalars minus the parent FK, plus `pk` if it exists."""
+    row = {name: _serialize_scalar(model, instance, name) for name in get_scalar_fields(model) if name != fk_name}
+    if instance.pk is not None:
+        row["pk"] = instance.pk
+    return row
+
+
+def serialize_row_set(model: type[Model], rows: Iterable[Model], *, fk_name: str) -> list[dict[str, Any]]:
+    return [serialize_row(model, row, fk_name=fk_name) for row in rows]
+
+
 def serialize_object(
     model: type[Model],
     instance: Model,
