@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import FieldDoesNotExist
+from django.db.models.fields.reverse_related import ManyToOneRel
 
 from django_approve.cons import ObjectApprovalFlags
 from django_approve.models import ApprovalConfig
@@ -35,8 +37,27 @@ def get_m2m_fields(model: type[models.Model]) -> list[str]:
     return [field.name for field in model._meta.many_to_many if _is_m2m_eligible(field=field)]
 
 
+def _is_row_set_eligible(rel: ManyToOneRel) -> bool:
+    if rel.hidden or rel.parent_link:
+        return False
+    return rel.field.editable
+
+
+def get_row_set_fields(model: type[models.Model]) -> list[str]:
+    return [rel.name for rel in model._meta.related_objects if type(rel) is ManyToOneRel and _is_row_set_eligible(rel)]
+
+
+def resolve_row_set_rel(model: type[models.Model], name: str) -> ManyToOneRel | None:
+    """Resolve a field name to its reverse-FK relation, or None if it isn't one."""
+    try:
+        field = model._meta.get_field(name)
+    except FieldDoesNotExist:
+        return None
+    return field if type(field) is ManyToOneRel else None
+
+
 def get_candidate_fields(model: type[models.Model]) -> list[str]:
-    return get_scalar_fields(model) + get_m2m_fields(model)
+    return get_scalar_fields(model) + get_m2m_fields(model) + get_row_set_fields(model)
 
 
 def get_approvable_fields(model: type[models.Model]) -> list[str]:

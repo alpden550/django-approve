@@ -51,3 +51,17 @@ class OrderLine(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE)
     sku = models.CharField(max_length=20)
     price = models.DecimalField(max_digits=10, decimal_places=2)
+
+
+class OrderNote(models.Model):
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="+")
+    text = models.CharField(max_length=200)
+
+
+class OrderAudit(models.Model):
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, editable=False)
+    text = models.CharField(max_length=200)
+
+
+class PremiumOrder(Order):
+    tier = models.CharField(max_length=20)
