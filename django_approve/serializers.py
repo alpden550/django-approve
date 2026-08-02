@@ -13,6 +13,8 @@ from django_approve.fields import get_m2m_fields, get_scalar_fields
 from django_approve.files import stage_file_value
 
 if TYPE_CHECKING:
+    from django.forms.models import BaseInlineFormSet
+
     from django_approve.models import ChangeRequestField
 
 
@@ -78,6 +80,35 @@ def serialize_row(model: type[Model], instance: Model, *, fk_name: str) -> dict[
 
 def serialize_row_set(model: type[Model], rows: Iterable[Model], *, fk_name: str) -> list[dict[str, Any]]:
     return [serialize_row(model, row, fk_name=fk_name) for row in rows]
+
+
+def collect_row_changes(formset: "BaseInlineFormSet") -> dict[str, list[Any]]:
+    """Split a validated inline formset into what was actually touched.
+
+    Marking comes from the formset itself (`form.has_changed()`, `deleted_forms`),
+    not a diff of serialized values, since formatting noise (`"10.00"` vs `"10.0"`)
+    would otherwise show up as a spurious change.
+    """
+    model = formset.model
+    fk_name = formset.fk.name
+    deleted_forms = set(formset.deleted_forms)
+
+    added: list[dict[str, Any]] = []
+    changed: list[dict[str, Any]] = []
+    removed: list[Any] = []
+
+    for form in formset.forms:
+        instance = form.instance
+        if form in deleted_forms:
+            if instance.pk is not None:
+                removed.append(instance.pk)
+            continue
+        if not form.has_changed():
+            continue
+        row = serialize_row(model, instance, fk_name=fk_name)  # pyrefly: ignore [bad-argument-type]
+        (changed if instance.pk is not None else added).append(row)
+
+    return {"added": added, "changed": changed, "removed": removed}
 
 
 def serialize_object(
