@@ -343,9 +343,10 @@ page is frozen too if its `ModelAdmin` also uses the mixin.
 
 ### Row-set limitations
 
-- Only a single-`ForeignKey` inline formset qualifies — a generic inline or one
-  on a custom `through` model has no `.fk` and is refused on create (see
-  above); on change, it is simply not offered as a trackable field.
+- Only an inline formset with a `.fk` to the parent qualifies; a generic inline
+  has none, so it is never offered as a trackable field. A custom m2m `through`
+  model does have one — an inline on it can be tracked as a row set even though
+  the `ManyToManyField` itself cannot.
 - A hidden reverse relation (`related_name="+"`), the implicit parent link of
   multi-table inheritance, or a non-editable `ForeignKey` never become
   candidates.
@@ -493,7 +494,8 @@ Any concrete, editable field is supported, with four serialization paths:
   field of the parent; see [Row sets](#row-sets).
 
 Not supported: `ManyToManyField`s with a custom (non-auto-created) `through=`
-model — auto-created through tables are supported, see above; and (as for any
+model — auto-created through tables are supported, see above, and the through
+model's own rows can be tracked as a [row set](#row-sets); and (as for any
 tracked field) the primary key, non-editable, and `auto_now` / `auto_now_add`
 fields.
 
