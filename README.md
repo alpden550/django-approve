@@ -545,6 +545,14 @@ fields.
 </details>
 
 <details>
+<summary>Row sets: inline rows diverted as a single request</summary>
+
+![Pending-approval banner listing a foreign key, a many-to-many and an inline row set, every touched element labelled removed](docs/screenshots/inline_model.png)
+![Reviewer card for a pending row-set request, listing each touched inline row by its field values](docs/screenshots/inline_request.png)
+
+</details>
+
+<details>
 <summary>File / Image fields: create and update store the storage name</summary>
 
 ![Pending create request snapshotting an ImageField as its storage name](docs/screenshots/create_img.png)
