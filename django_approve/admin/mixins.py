@@ -30,7 +30,7 @@ from django_approve.registry import registry
 from django_approve.serializers import (
     collect_row_changes,
     compute_payload_hash,
-    resolve_display_value,
+    format_change_rows,
     serialize_m2m_value,
     serialize_object,
     serialize_row_set,
@@ -136,15 +136,14 @@ class ApprovalAdminMixin(_Base):
         return self._pending_qs(obj).exclude(change_type=ChangeTypeChoices.DELETE).exists()
 
     def _pending_rows(self, obj: Model | None) -> list[dict[str, object]]:
-        """Pending (non-delete) requests for `obj`, with old/new resolved to display labels."""
+        """Pending (non-delete) requests for `obj`, each as the rows the banner lists."""
         if obj is None:
             return []
         model = obj.__class__
         return [
             {
                 "field_name": cr.field_name,
-                "old_value": resolve_display_value(model, cr.field_name, cr.old_value),
-                "new_value": resolve_display_value(model, cr.field_name, cr.new_value),
+                "rows": format_change_rows(model, cr.field_name, cr.old_value, cr.new_value),
                 "status": cr.get_status_display(),
                 "requested_by": cr.requested_by,
             }

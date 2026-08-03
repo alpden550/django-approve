@@ -108,3 +108,68 @@ class TestChangeViewWithDivertedRowSet:
         assert OrderLine.objects.get(pk=line.pk).sku == "NEW"
         assert LogEntry.objects.get().change_message
 
+
+@pytest.mark.django_db
+class TestRowSetRequestPageRendersRows:
+    def test_a_removed_row_is_rendered_by_content(self, client, tracked_order, maker):
+        client.force_login(maker)
+        order = mixer.blend(Order, number="A-1")
+        line = mixer.blend(OrderLine, order=order, sku="GONE", price="2.00", receipt="")
+        change_request = ChangeRequestField.objects.create(
+            content_type=ContentType.objects.get_for_model(Order),
+            object_id=order.pk,
+            field_name="orderline",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=[{"sku": "GONE", "price": "2.00", "receipt": "", "pk": line.pk}],
+            new_value={"added": [], "changed": [], "removed": [line.pk]},
+            requested_by=maker,
+        )
+
+        response = client.get(f"/admin/django_approve/changerequestfield/{change_request.pk}/change/")
+        body = response.content.decode()
+
+        assert response.status_code == HTTPStatus.OK
+        assert "GONE" in body
+        assert "&#x27;sku&#x27;" not in body
+
+
+@pytest.mark.django_db
+class TestTargetBannerRendersRows:
+    def test_the_banner_names_the_action_instead_of_dumping_json(self, client, tracked_order, maker):
+        client.force_login(maker)
+        order = mixer.blend(Order, number="A-1")
+        line = mixer.blend(OrderLine, order=order, sku="GONE", price="2.00", receipt="")
+        ChangeRequestField.objects.create(
+            content_type=ContentType.objects.get_for_model(Order),
+            object_id=order.pk,
+            field_name="orderline",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=[{"sku": "GONE", "price": "2.00", "receipt": "", "pk": line.pk}],
+            new_value={"added": [], "changed": [], "removed": [line.pk]},
+            requested_by=maker,
+        )
+
+        response = client.get(f"/admin/tests/order/{order.pk}/change/")
+        body = response.content.decode()
+
+        assert response.status_code == HTTPStatus.OK
+        assert "removed" in body
+        assert "GONE" in body
+        assert "&#x27;sku&#x27;" not in body
+
+    def test_a_plain_field_still_renders_the_old_to_new_pair(self, client, tracked_order, maker):
+        client.force_login(maker)
+        order = mixer.blend(Order, number="A-1")
+        ChangeRequestField.objects.create(
+            content_type=ContentType.objects.get_for_model(Order),
+            object_id=order.pk,
+            field_name="number",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value="A-1",
+            new_value="A-2",
+            requested_by=maker,
+        )
+
+        body = client.get(f"/admin/tests/order/{order.pk}/change/").content.decode()
+
+        assert "A-2" in body

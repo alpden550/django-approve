@@ -12,7 +12,7 @@ from django_approve.cons import ChangeTypeChoices
 from django_approve.models import ChangeRequestField
 from django_approve.serializers import serialize_object
 from tests.helpers import FakeForm, S, SampleAdmin, request_as
-from tests.models import Order, Sample, Widget
+from tests.models import Order, OrderLine, Sample, Widget
 from tests.test_admin.test_helpers import pending_create, request_by, status_choices
 
 
@@ -182,8 +182,7 @@ class TestApprovalAdminMixinPendingRows:
 
         assert len(rows) == 1
         assert rows[0]["field_name"] == "owner"
-        assert rows[0]["old_value"] == str(old_owner)
-        assert rows[0]["new_value"] == str(new_owner)
+        assert rows[0]["rows"] == [("changed", f"{old_owner} → {new_owner}")]
         assert rows[0]["status"] == "pending"
 
     def test_pending_rows_resolves_m2m_field(self, sample_admin, maker):
@@ -204,8 +203,7 @@ class TestApprovalAdminMixinPendingRows:
 
         rows = sample_admin._pending_rows(sample)
 
-        assert rows[0]["old_value"] == []
-        assert rows[0]["new_value"] == "alpha, beta"
+        assert rows[0]["rows"] == [("added", "alpha"), ("added", "beta")]
 
     def test_pending_rows_empty_when_no_pending(self, sample_admin, maker):
         sample = mixer.blend(Sample)
@@ -376,9 +374,8 @@ class TestChangeRequestFieldAdminCreate:
 
         ctx = change_admin._update_context(update_cr)
 
-        assert ctx["update_field"] == "amount"
-        assert ctx["update_old"] == 1
-        assert ctx["update_new"] == 2
+        assert ctx["change_field"] == "amount"
+        assert ctx["change_rows"] == [("changed", "1 → 2")]
 
     def test_update_context_empty_for_create(self, change_admin):
         cr = pending_create(Widget, {"name": "w"}, requested_by=mixer.blend("auth.User"))
@@ -453,8 +450,7 @@ class TestChangeRequestFieldAdminCreate:
 
         ctx = change_admin._update_context(update_cr)
 
-        assert ctx["update_old"] == str(old_owner)
-        assert ctx["update_new"] == str(new_owner)
+        assert ctx["change_rows"] == [("changed", f"{old_owner} → {new_owner}")]
 
     def test_update_context_resolves_m2m_field(self, change_admin):
         group_a = mixer.blend(Group, name="alpha")
@@ -474,5 +470,52 @@ class TestChangeRequestFieldAdminCreate:
 
         ctx = change_admin._update_context(update_cr)
 
-        assert ctx["update_old"] == []
-        assert ctx["update_new"] == "alpha, beta"
+        assert ctx["change_rows"] == [("added", "alpha"), ("added", "beta")]
+
+
+@pytest.mark.django_db
+class TestUpdateContextForRowSet:
+    @pytest.fixture
+    def change_admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    @pytest.fixture
+    def order(self):
+        return mixer.blend(Order, number="A-1")
+
+    @staticmethod
+    def _request(order, old_value, new_value):
+        return mixer.blend(
+            ChangeRequestField,
+            content_type=ContentType.objects.get_for_model(Order),
+            object_id=order.pk,
+            field_name="orderline",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=old_value,
+            new_value=new_value,
+            status=S.PENDING,
+            requested_by=mixer.blend("auth.User"),
+        )
+
+    def test_the_card_is_labelled_with_the_child_model(self, change_admin, order):
+        update_cr = self._request(order, old_value=[], new_value={"added": [], "changed": [], "removed": []})
+
+        ctx = change_admin._update_context(update_cr)
+
+        assert ctx["change_field"] == "orderline"
+        assert ctx["change_label"] == OrderLine._meta.verbose_name_plural
+        assert ctx["change_rows"] == []
+
+    def test_removed_rows_are_shown_by_content_not_by_pk(self, change_admin, order):
+        line = mixer.blend(OrderLine, order=order, sku="GONE", price="2.00", receipt="")
+        update_cr = self._request(
+            order,
+            old_value=[{"sku": "GONE", "price": "2.00", "receipt": "", "pk": line.pk}],
+            new_value={"added": [], "changed": [], "removed": [line.pk]},
+        )
+
+        ((action, text),) = change_admin._update_context(update_cr)["change_rows"]
+
+        assert action == "removed"
+        assert "GONE" in text
+        assert str(line.pk) not in text

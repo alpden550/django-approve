@@ -1,4 +1,10 @@
 {% extends "admin/change_form.html" %}
+{% load static %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'django_approve/change_request.css' %}">
+{% endblock %}
 
 {% block content %}
   {% if approval_pending_delete %}
@@ -23,7 +29,7 @@
         <thead>
           <tr>
             <th style="text-align:left; padding:6px 8px; border-bottom:1px solid #f0d98a;">Field</th>
-            <th style="text-align:left; padding:6px 8px; border-bottom:1px solid #f0d98a;">Current → Requested</th>
+            <th style="text-align:left; padding:6px 8px; border-bottom:1px solid #f0d98a;">Requested change</th>
             <th style="text-align:left; padding:6px 8px; border-bottom:1px solid #f0d98a;">Status</th>
             <th style="text-align:left; padding:6px 8px; border-bottom:1px solid #f0d98a;">Requested by</th>
           </tr>
@@ -33,9 +39,14 @@
             <tr>
               <td style="padding:6px 8px;">{{ cr.field_name }}</td>
               <td style="padding:6px 8px;">
-                <span style="opacity:0.6;">{{ cr.old_value|default:"—" }}</span>
-                &nbsp;→&nbsp;
-                <strong>{{ cr.new_value|default:"—" }}</strong>
+                {% for action, text in cr.rows %}
+                  <div class="dja-row">
+                    <span class="dja-row__tag dja-row__tag--{{ action }}">{{ action }}</span>
+                    <code>{{ text }}</code>
+                  </div>
+                {% empty %}
+                  —
+                {% endfor %}
               </td>
               <td style="padding:6px 8px;">{{ cr.status }}</td>
               <td style="padding:6px 8px;">{{ cr.requested_by|default:"—" }}</td>

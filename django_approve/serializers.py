@@ -211,6 +211,81 @@ def describe_row_set(rel: ManyToOneRel, old_value: Any, new_value: Any) -> str:
     return f"{rel.related_model._meta.verbose_name_plural}: +{added}, ~{changed}, −{removed}"
 
 
+def format_row(row: dict[str, Any]) -> str:
+    return ", ".join(f"{name}={value!r}" for name, value in row.items() if name != "pk")
+
+
+def format_row_set_change(old_value: Any, new_value: Any) -> list[tuple[str, str]]:
+    """Render a row set's touched rows as `(action, text)` pairs, one per row.
+
+    The action is `added` / `changed` / `removed`, spelled out so a reviewer reads what
+    happens to the row rather than decoding a sign. `new_value` stores removed rows as
+    bare pks, so their content is looked up in `old_value` — the snapshot of the set as
+    it was when the request was filed.
+    """
+    touched = new_value or {}
+    by_pk = {row["pk"]: row for row in (old_value or []) if "pk" in row}
+
+    rows = [("added", format_row(row)) for row in touched.get("added", [])]
+    rows += [("changed", format_row(row)) for row in touched.get("changed", [])]
+    rows += [("removed", format_row(by_pk[pk]) if pk in by_pk else f"id={pk}") for pk in touched.get("removed", [])]
+    return rows
+
+
+_ABSENT_VALUES = (None, "")
+
+
+def _label_pk(labels: dict[Any, str], pk: Any) -> str:
+    return labels.get(pk, f"id={pk} (deleted)")
+
+
+def _format_m2m_change(related_model: type[Model], old_value: Any, new_value: Any) -> list[tuple[str, str]]:
+    old_pks, new_pks = list(old_value or []), list(new_value or [])
+    labels = {obj.pk: str(obj) for obj in related_model._base_manager.filter(pk__in=set(old_pks) | set(new_pks))}
+
+    rows = [("added", _label_pk(labels, pk)) for pk in new_pks if pk not in old_pks]
+    rows += [("removed", _label_pk(labels, pk)) for pk in old_pks if pk not in new_pks]
+    return rows
+
+
+def _scalar_action(old_value: Any, new_value: Any) -> str:
+    if old_value in _ABSENT_VALUES:
+        return "added"
+    if new_value in _ABSENT_VALUES:
+        return "removed"
+    return "changed"
+
+
+def format_change_rows(
+    model: type[Model] | None,
+    field_name: str,
+    old_value: Any,
+    new_value: Any,
+) -> list[tuple[str, str]]:
+    """Render a pending change as `(action, text)` pairs — one per touched element.
+
+    Row sets and m2m sets are split element by element so a reviewer reads what happens
+    to each one instead of diffing two lists by eye. A plain field yields a single pair
+    whose action says whether the value was set, cleared or replaced.
+    """
+    rel = resolve_row_set_rel(model, field_name) if model is not None else None
+    if rel is not None:
+        return format_row_set_change(old_value, new_value)
+
+    field = _resolve_field(model, field_name) if model is not None else None
+    if field is not None and field.many_to_many and field.related_model is not None:
+        return _format_m2m_change(field.related_model, old_value, new_value)
+
+    action = _scalar_action(old_value, new_value)
+    old = resolve_display_value(model, field_name, old_value)
+    new = resolve_display_value(model, field_name, new_value)
+    if action == "added":
+        return [(action, f"{new}")]
+    if action == "removed":
+        return [(action, f"{old}")]
+    return [(action, f"{old} → {new}")]
+
+
 def describe_change(change_request: "ChangeRequestField") -> str:
     """Human-readable one-line summary of a change request, untruncated.
 
