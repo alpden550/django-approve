@@ -6,23 +6,8 @@ from mixer.backend.django import mixer
 from django_approve.cons import ChangeTypeChoices
 from django_approve.models import ApprovalConfig, ChangeRequestField
 from django_approve.registry import ApprovalRegistry
-from tests.helpers import FakeForm, OrderAdmin, request_as
+from tests.helpers import FakeForm, OrderAdmin, bind_change_formset, request_as
 from tests.models import Order, OrderLine
-
-
-def bind_change_formset(admin_obj, request, order, rows, *, initial_count):
-    ((formset_cls, _inline),) = admin_obj.get_formsets_with_inlines(request, order)
-    prefix = formset_cls.get_default_prefix()
-    data = {
-        f"{prefix}-TOTAL_FORMS": str(len(rows)),
-        f"{prefix}-INITIAL_FORMS": str(initial_count),
-        f"{prefix}-MIN_NUM_FORMS": "0",
-        f"{prefix}-MAX_NUM_FORMS": "1000",
-    }
-    for index, row in enumerate(rows):
-        for name, value in row.items():
-            data[f"{prefix}-{index}-{name}"] = value
-    return formset_cls(data=data, instance=order, prefix=prefix)
 
 
 @pytest.mark.django_db

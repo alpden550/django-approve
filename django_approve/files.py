@@ -67,11 +67,21 @@ def discard_payload_files(model: type[Model], payload: dict[str, Any] | None) ->
         _delete_field_file(model, name, value)
 
 
+def _discard_update_files(model: type[Model], change_request: "ChangeRequestField") -> None:
+    rel = resolve_row_set_rel(model, change_request.field_name)
+    if rel is None:
+        _delete_field_file(model, change_request.field_name, change_request.new_value)
+        return
+    changes = change_request.new_value or {}
+    discard_row_files(rel.related_model, [*changes.get("added", []), *changes.get("changed", [])])
+
+
 def discard_staged_files(change_request: "ChangeRequestField") -> None:
     """Delete files this library staged for a request that is leaving `pending` unapplied.
 
     Only removes files the approval flow itself wrote to storage: an update's
-    `new_value` upload, or every file-field value in a create `payload`. A delete
+    `new_value` upload (or, for a row set, the files staged in its added and
+    changed rows), or every file-field value in a create `payload`. A delete
     request's payload references the live object's files, so it is a no-op — as is
     a request whose model or field no longer resolves.
     """
@@ -83,6 +93,6 @@ def discard_staged_files(change_request: "ChangeRequestField") -> None:
         return
 
     if change_request.change_type == ChangeTypeChoices.UPDATE:
-        _delete_field_file(model, change_request.field_name, change_request.new_value)
+        _discard_update_files(model, change_request)
     elif change_request.change_type == ChangeTypeChoices.CREATE:
         discard_payload_files(model, change_request.payload)

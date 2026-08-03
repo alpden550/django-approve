@@ -65,3 +65,21 @@ def request_as(user, path="/"):
 
 def post_request(user, data=None, path="/"):
     return _authenticated(RequestFactory().post(path, data or {}), user)
+
+
+def bind_change_formset(admin_obj, request, order, rows, *, initial_count, row_files=None):
+    ((formset_cls, _inline),) = admin_obj.get_formsets_with_inlines(request, order)
+    prefix = formset_cls.get_default_prefix()
+    data = {
+        f"{prefix}-TOTAL_FORMS": str(len(rows)),
+        f"{prefix}-INITIAL_FORMS": str(initial_count),
+        f"{prefix}-MIN_NUM_FORMS": "0",
+        f"{prefix}-MAX_NUM_FORMS": "1000",
+    }
+    for index, row in enumerate(rows):
+        for name, value in row.items():
+            data[f"{prefix}-{index}-{name}"] = value
+    files = {
+        f"{prefix}-{index}-{name}": upload for index, row in enumerate(row_files or []) for name, upload in row.items()
+    }
+    return formset_cls(data=data, files=files, instance=order, prefix=prefix)

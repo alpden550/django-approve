@@ -8,8 +8,15 @@ from django_approve.admin.change_request import ChangeRequestFieldAdmin
 from django_approve.cons import ApprovalStatusChoices
 from django_approve.models import ApprovalConfig, ChangeRequestField
 from django_approve.registry import ApprovalRegistry
-from tests.helpers import FakeForm, SampleAdmin, post_request, request_as
-from tests.models import Sample
+from tests.helpers import (
+    FakeForm,
+    OrderAdmin,
+    SampleAdmin,
+    bind_change_formset,
+    post_request,
+    request_as,
+)
+from tests.models import Order, OrderLine, Sample
 
 
 @pytest.mark.django_db
@@ -81,3 +88,71 @@ class TestFileCleanupOnTerminal:
 
         assert not field.storage.exists(cr.new_value)
         assert field.storage.exists(old_name)
+
+
+@pytest.mark.django_db
+class TestRowSetFileCleanupOnTerminal:
+    @pytest.fixture
+    def order_admin(self):
+        return OrderAdmin(Order, AdminSite())
+
+    @pytest.fixture
+    def change_admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    @pytest.fixture(autouse=True)
+    def tracked_row_set(self, monkeypatch):
+        reg = ApprovalRegistry()
+        reg.register(Order)
+        monkeypatch.setattr("django_approve.fields.registry", reg)
+        monkeypatch.setattr("django_approve.admin.mixins.registry", reg)
+        return ApprovalConfig.objects.create(
+            content_type=ContentType.objects.get_for_model(Order),
+            tracked_fields=["orderline"],
+            is_enabled=True,
+        )
+
+    @pytest.fixture
+    def maker(self):
+        return mixer.blend("auth.User", is_staff=True, is_superuser=True)
+
+    @pytest.fixture
+    def checker(self):
+        return mixer.blend("auth.User")
+
+    def _submit_row_receipt_update(self, order_admin, maker):
+        order = mixer.blend(Order, number="A-1")
+        line = mixer.blend(OrderLine, order=order, sku="OLD", price="1.00", receipt="")
+        request = request_as(maker)
+        formset = bind_change_formset(
+            order_admin,
+            request,
+            order,
+            rows=[{"id": line.pk, "sku": "NEW", "price": "1.00"}],
+            initial_count=1,
+            row_files=[{"receipt": SimpleUploadedFile("receipt.txt", b"receipt")}],
+        )
+        assert formset.is_valid(), formset.errors
+        form = FakeForm([], {})
+        form.instance = order
+
+        order_admin.save_related(request, form, [formset], change=True)
+
+        return ChangeRequestField.objects.get(field_name="orderline")
+
+    def test_reject_deletes_files_staged_in_the_rows(
+        self, order_admin, change_admin, maker, checker, django_capture_on_commit_callbacks
+    ):
+        cr = self._submit_row_receipt_update(order_admin, maker)
+        field = OrderLine._meta.get_field("receipt")
+        (changed_row,) = cr.new_value["changed"]
+        staged = changed_row["receipt"]
+        assert field.storage.exists(staged)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            change_admin.reject(
+                post_request(checker, {"confirm_reject": "1", "decision_note": "no"}),
+                ChangeRequestField.objects.filter(pk=cr.pk),
+            )
+
+        assert not field.storage.exists(staged)
