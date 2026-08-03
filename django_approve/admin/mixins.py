@@ -304,7 +304,12 @@ class ApprovalAdminMixin(_Base):
             name = row_set_names.get((formset.model, fk.name))
             if name is None:
                 continue
-            rows = [row_form.instance for row_form in formset.forms if row_form.has_changed()]
+            deleted_forms = set(formset.deleted_forms)
+            rows = [
+                row_form.instance
+                for row_form in formset.forms
+                if row_form.has_changed() and row_form not in deleted_forms
+            ]
             payload[name] = serialize_row_set(formset.model, rows, fk_name=fk.name)
         return payload
 

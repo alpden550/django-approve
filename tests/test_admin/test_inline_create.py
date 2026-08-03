@@ -148,6 +148,18 @@ class TestAddViewFilesOneCreateRequestWithRows:
         change_request = ChangeRequestField.objects.get()
         assert change_request.payload["orderline"] == [{"sku": "SKU-1", "price": "10.00", "receipt": ""}]
 
+    def test_a_row_marked_for_deletion_is_left_out_of_the_payload(self, client, tracked_order, maker):
+        client.force_login(maker)
+
+        response = self._post(
+            client,
+            [{"sku": "KEEP", "price": "10.00"}, {"sku": "DROP", "price": "20.00", "DELETE": "on"}],
+        )
+
+        assert response.status_code == HTTPStatus.FOUND
+        change_request = ChangeRequestField.objects.get()
+        assert change_request.payload["orderline"] == [{"sku": "KEEP", "price": "10.00", "receipt": ""}]
+
     def test_no_rows_typed_files_a_request_with_an_empty_row_set(self, client, tracked_order, maker):
         client.force_login(maker)
 
