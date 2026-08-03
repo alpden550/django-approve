@@ -5,13 +5,16 @@ from typing import TYPE_CHECKING, Any
 from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, models, transaction
-from django.db.models.fields.reverse_related import ManyToOneRel
 from django.utils.text import capfirst
 
 from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.exceptions import ConflictError, SelfApprovalError
-from django_approve.fields import get_row_set_fields, resolve_row_set_rel
+from django_approve.fields import (
+    get_row_set_fields,
+    is_row_set_rel,
+    resolve_row_set_rel,
+)
 from django_approve.serializers import (
     deserialize_m2m,
     deserialize_object,
@@ -23,6 +26,7 @@ from django_approve.serializers import (
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser
+    from django.db.models.fields.reverse_related import ManyToOneRel
 
     from django_approve.models import ChangeRequestField
 
@@ -162,7 +166,7 @@ def apply_field(change_request: ChangeRequestField, reviewer: AbstractBaseUser) 
     obj = _lock_target(target_cls, change_request.object_id, change_request.field_name)
 
     field = target_cls._meta.get_field(change_request.field_name)
-    if type(field) is ManyToOneRel:
+    if is_row_set_rel(field):
         apply_row_set(change_request, obj, field)
         return
     if field.many_to_many:
