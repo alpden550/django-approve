@@ -1,6 +1,6 @@
 from collections import Counter
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.contrib import messages
 from django.contrib.admin.actions import delete_selected
@@ -11,7 +11,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Model
 from django.db.models.fields.files import FileField
 from django.forms.formsets import BaseFormSet
-from django.forms.models import _get_foreign_key
+from django.forms.models import BaseInlineFormSet, _get_foreign_key
 from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 
@@ -100,7 +100,7 @@ class ApprovalAdminMixin(_Base):
         return self._locked_fields(obj) & row_set_names
 
     @staticmethod
-    def _row_set_parent_lock(field, parent_id) -> bool:
+    def _has_pending_parent_lock(field, parent_id) -> bool:
         related_model = field.related_model
         rel_name = field.remote_field.name  # pyrefly: ignore [missing-attribute]
         if rel_name not in get_row_set_fields(related_model):
@@ -121,7 +121,7 @@ class ApprovalAdminMixin(_Base):
             if not field.is_relation or not field.many_to_one or field.related_model is None:
                 continue
             parent_id = getattr(obj, field.attname)
-            if parent_id is not None and cls._row_set_parent_lock(field, parent_id):
+            if parent_id is not None and cls._has_pending_parent_lock(field, parent_id):
                 return True
         return False
 
@@ -177,9 +177,8 @@ class ApprovalAdminMixin(_Base):
             ]
             readonly += [name for name in frozen if name not in readonly]
             return tuple(readonly)
-        # Row-set names (`rel.name`) aren't real form fields on this model; they only
-        # exist to lock the child inline, so they're excluded here to avoid a bogus
-        # readonly entry on the parent's own change form.
+        # A row-set name (`rel.name`) locks the child inline, not a field of this form —
+        # leaving it in would add a bogus readonly entry to the parent's own change form.
         row_set_names = set(get_row_set_fields(obj.__class__)) if obj is not None else set()
         locked = self._locked_fields(obj) - row_set_names
         readonly += [name for name in sorted(locked) if name not in readonly]
@@ -286,31 +285,41 @@ class ApprovalAdminMixin(_Base):
         return names
 
     @classmethod
-    def _row_set_create_payload(cls, model: type[Model], formsets) -> dict[str, list[dict]]:
-        """Collect every touched row, keyed by `rel.name`, for a create's payload.
+    def _row_set_formsets(cls, model: type[Model], formsets) -> Iterator[tuple[BaseInlineFormSet, str]]:
+        """Yield each formset backing a row set of `model`, paired with that set's `rel.name`.
 
-        All rows go in regardless of `tracked_fields`: `track_create` already
-        snapshots the object whole. A formset without `.fk` (generic-inline,
-        custom `through`) never reaches here — `get_formsets_with_inlines`
-        refuses it before the form can be submitted.
+        A formset without `.fk` (generic inline) backs no row set, and neither does one
+        whose child model and FK don't match a row set of `model`; both are skipped.
         """
         row_set_names = cls._row_set_names_by_child(model)
-
-        payload: dict[str, list[dict]] = {}
         for formset in formsets:
             fk = getattr(formset, "fk", None)
             if fk is None:
                 continue
             name = row_set_names.get((formset.model, fk.name))
-            if name is None:
-                continue
+            if name is not None:
+                yield formset, name
+
+    @classmethod
+    def _row_set_create_payload(cls, model: type[Model], formsets) -> dict[str, list[dict[str, Any]]]:
+        """Collect every touched row, keyed by `rel.name`, for a create's payload.
+
+        All rows go in regardless of `tracked_fields`: `track_create` already
+        snapshots the object whole.
+        """
+        payload: dict[str, list[dict[str, Any]]] = {}
+        for formset, name in cls._row_set_formsets(model, formsets):
             deleted_forms = set(formset.deleted_forms)
             rows = [
                 row_form.instance
                 for row_form in formset.forms
                 if row_form.has_changed() and row_form not in deleted_forms
             ]
-            payload[name] = serialize_row_set(formset.model, rows, fk_name=fk.name)
+            payload[name] = serialize_row_set(
+                formset.model,  # pyrefly: ignore [bad-argument-type]
+                rows,
+                fk_name=formset.fk.name,
+            )
         return payload
 
     def _divert_create(self, request, obj, form, formsets) -> None:
@@ -518,7 +527,7 @@ class ApprovalAdminMixin(_Base):
         old_value = serialize_row_set(formset.model, current_rows, fk_name=fk.name)
         return self._create_row_set_pending(request, obj, name, old_value, touched)
 
-    def _row_set_message(self, request, submitted: list[str], conflicted: list[str]) -> None:
+    def _message_row_set_outcome(self, request, submitted: list[str], conflicted: list[str]) -> None:
         if submitted:
             self.message_user(request, f"Submitted for approval: {', '.join(submitted)}")
         if conflicted:
@@ -528,7 +537,7 @@ class ApprovalAdminMixin(_Base):
                 level=messages.WARNING,
             )
 
-    def _divert_row_sets(self, request, form, formsets) -> set:
+    def _divert_row_sets(self, request, form, formsets) -> set[BaseInlineFormSet]:
         """Divert every touched, tracked row-set formset to a pending request.
 
         An untracked row set, or a tracked one nothing was touched on, is left for
@@ -537,17 +546,12 @@ class ApprovalAdminMixin(_Base):
         """
         obj = form.instance
         tracked = set(get_tracked_fields(obj.__class__))
-        row_set_names = self._row_set_names_by_child(obj.__class__)
 
-        diverted = set()
+        diverted: set[BaseInlineFormSet] = set()
         submitted: list[str] = []
         conflicted: list[str] = []
-        for formset in formsets:
-            fk = getattr(formset, "fk", None)
-            if fk is None:
-                continue
-            name = row_set_names.get((formset.model, fk.name))
-            if name is None or name not in tracked:
+        for formset, name in self._row_set_formsets(obj.__class__, formsets):
+            if name not in tracked:
                 continue
             created = self._divert_one_row_set(request, obj, formset, name)
             if created is None:
@@ -555,7 +559,7 @@ class ApprovalAdminMixin(_Base):
             diverted.add(formset)
             (submitted if created else conflicted).append(name)
 
-        self._row_set_message(request, submitted, conflicted)
+        self._message_row_set_outcome(request, submitted, conflicted)
         return diverted
 
     def save_related(self, request, form, formsets, change) -> None:
@@ -604,6 +608,8 @@ class ApprovalAdminMixin(_Base):
         if getattr(request, "_approval_diverted", False):
             return []
 
+        # A diverted formset still holds the submitted rows, so Django's builder would log
+        # additions and deletions that were only filed for approval, never written.
         diverted_formsets = getattr(request, "_diverted_row_set_formsets", None)
         if diverted_formsets:
             formsets = [formset for formset in formsets if formset not in diverted_formsets]
