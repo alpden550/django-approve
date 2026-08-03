@@ -14,6 +14,7 @@ from django_approve.fields import (
     get_m2m_fields,
     get_row_set_fields,
     get_scalar_fields,
+    is_row_set_rel,
     resolve_row_set_rel,
 )
 from django_approve.files import stage_file_value
@@ -167,17 +168,28 @@ def _resolve_field(model: type[Model], field_name: str) -> Field | None:
         return None
 
 
+def _resolve_row_set_display(rel: ManyToOneRel, raw: Any) -> str:
+    count = len(raw) if isinstance(raw, list) else 0
+    meta = rel.related_model._meta
+    return f"{count} {meta.verbose_name if count == 1 else meta.verbose_name_plural}"
+
+
 def resolve_display_value(model: type[Model] | None, field_name: str, raw: Any) -> Any:
     """Resolve a stored FK/M2M value (pk, or list of pks) to a human-readable label.
 
     Falls back to the raw stored value whenever resolution isn't possible: no model
     (e.g. the request's content type was deleted), an unknown/renamed field, or a
     non-relation field. A related object deleted since the request was made is shown
-    as `id=<pk> (deleted)` instead of being silently dropped. A row set's value is a
-    list of row dicts, not a pk (or list of pks), so it is printed raw too.
+    as `id=<pk> (deleted)` instead of being silently dropped. A row set holds a list
+    of row dicts rather than pks, so it is summarized by count instead of being
+    printed as raw JSON.
     """
     field = _resolve_field(model, field_name) if model is not None else None
-    if field is None or type(field) is ManyToOneRel or not field.is_relation or field.related_model is None:
+    if field is None:
+        return raw
+    if is_row_set_rel(field):
+        return _resolve_row_set_display(field, raw)
+    if not field.is_relation or field.related_model is None:
         return raw
 
     if field.many_to_many:
@@ -202,7 +214,7 @@ def _describe_payload(change_request: "ChangeRequestField", model_cls: type[Mode
     return f"{sign} {model} ({items})"
 
 
-def describe_row_set(rel: ManyToOneRel, old_value: Any, new_value: Any) -> str:
+def describe_row_set(rel: ManyToOneRel, new_value: Any) -> str:
     """Summarize a row set's touched rows as `{label}: +added, ~changed, −removed`."""
     touched = new_value or {}
     added = len(touched.get("added", []))
@@ -213,6 +225,14 @@ def describe_row_set(rel: ManyToOneRel, old_value: Any, new_value: Any) -> str:
 
 def format_row(row: dict[str, Any]) -> str:
     return ", ".join(f"{name}={value!r}" for name, value in row.items() if name != "pk")
+
+
+def format_payload_rows(model: type[Model] | None, field_name: str, raw: Any) -> list[str] | None:
+    """Render a create/delete payload's row set as one line per row, or `None` if it isn't a row set."""
+    rel = resolve_row_set_rel(model, field_name) if model is not None else None
+    if rel is None or not isinstance(raw, list):
+        return None
+    return [format_row(row) for row in raw]
 
 
 def format_row_set_change(old_value: Any, new_value: Any) -> list[tuple[str, str]]:
@@ -302,7 +322,7 @@ def describe_change(change_request: "ChangeRequestField") -> str:
 
     rel = resolve_row_set_rel(model_cls, change_request.field_name) if model_cls is not None else None
     if rel is not None:
-        return describe_row_set(rel, change_request.old_value, change_request.new_value)
+        return describe_row_set(rel, change_request.new_value)
 
     old = resolve_display_value(model_cls, change_request.field_name, change_request.old_value)
     new = resolve_display_value(model_cls, change_request.field_name, change_request.new_value)

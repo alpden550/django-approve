@@ -14,10 +14,16 @@
       </tr>
     </thead>
     <tbody>
-      {% for name, value in items %}
+      {% for name, value, rows in items %}
         <tr>
           <th>{{ name }}</th>
-          <td><code>{{ value|default_if_none:"—" }}</code></td>
+          <td>
+            {% if rows %}
+              {% for row in rows %}<div class="dja-row"><code>{{ row }}</code></div>{% endfor %}
+            {% else %}
+              <code>{{ value|default_if_none:"—" }}</code>
+            {% endif %}
+          </td>
         </tr>
       {% endfor %}
     </tbody>

@@ -22,6 +22,7 @@ from django_approve.models.change_request import ChangeRequestField
 from django_approve.serializers import (
     describe_change,
     format_change_rows,
+    format_payload_rows,
     nonempty_items,
     resolve_display_value,
 )
@@ -141,7 +142,10 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
             return {}
         model_cls = obj.target_model
         model = obj.content_type.name if obj.content_type else "object"
-        items = [(name, resolve_display_value(model_cls, name, value)) for name, value in nonempty_items(obj.payload)]
+        items = [
+            (name, resolve_display_value(model_cls, name, value), format_payload_rows(model_cls, name, value))
+            for name, value in nonempty_items(obj.payload)
+        ]
         return {
             "payload_items": items,
             "payload_model": model,

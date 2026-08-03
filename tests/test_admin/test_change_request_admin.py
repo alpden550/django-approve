@@ -327,7 +327,7 @@ class TestChangeRequestFieldAdminCreate:
 
         ctx = change_admin._payload_context(cr)
 
-        assert ("name", "w") in ctx["payload_items"]
+        assert ("name", "w", None) in ctx["payload_items"]
         assert ctx["payload_model"] == ContentType.objects.get_for_model(Widget).name
 
     def test_payload_context_hides_empty_fields(self, change_admin):
@@ -338,7 +338,7 @@ class TestChangeRequestFieldAdminCreate:
             requested_by=maker,
         )
 
-        items = dict(change_admin._payload_context(cr)["payload_items"])
+        items = {name: value for name, value, _rows in change_admin._payload_context(cr)["payload_items"]}
 
         assert items == {"name": "w", "quantity": 0}
 
@@ -420,7 +420,7 @@ class TestChangeRequestFieldAdminCreate:
             requested_by=mixer.blend("auth.User"),
         )
 
-        items = dict(change_admin._payload_context(cr)["payload_items"])
+        items = {name: value for name, value, _rows in change_admin._payload_context(cr)["payload_items"]}
 
         assert items["owner"] == str(owner)
         assert items["tags"] == "alpha, beta"
@@ -519,3 +519,22 @@ class TestUpdateContextForRowSet:
         assert action == "removed"
         assert "GONE" in text
         assert str(line.pk) not in text
+
+
+@pytest.mark.django_db
+class TestPayloadContextForRowSet:
+    @pytest.fixture
+    def change_admin(self):
+        return ChangeRequestFieldAdmin(ChangeRequestField, AdminSite())
+
+    def test_rows_are_listed_one_per_line_not_as_a_count(self, change_admin):
+        cr = pending_create(
+            Order,
+            {"number": "A-1", "orderline": [{"sku": "SKU-1", "price": "10.00"}, {"sku": "SKU-2", "price": "20.00"}]},
+            requested_by=mixer.blend("auth.User"),
+        )
+
+        rows_by_field = {name: rows for name, _value, rows in change_admin._payload_context(cr)["payload_items"]}
+
+        assert rows_by_field["orderline"] == ["sku='SKU-1', price='10.00'", "sku='SKU-2', price='20.00'"]
+        assert rows_by_field["number"] is None

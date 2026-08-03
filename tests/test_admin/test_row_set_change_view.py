@@ -8,6 +8,7 @@ from mixer.backend.django import mixer
 from django_approve.cons import ChangeTypeChoices
 from django_approve.models import ApprovalConfig, ChangeRequestField
 from django_approve.registry import ApprovalRegistry
+from django_approve.serializers import compute_payload_hash
 from tests.models import Order, OrderLine
 
 
@@ -173,3 +174,26 @@ class TestTargetBannerRendersRows:
         body = client.get(f"/admin/tests/order/{order.pk}/change/").content.decode()
 
         assert "A-2" in body
+
+
+@pytest.mark.django_db
+class TestCreateRequestPageRendersRows:
+    def test_payload_rows_are_listed_instead_of_a_count(self, client, tracked_order, maker):
+        client.force_login(maker)
+        payload = {"number": "A-1", "orderline": [{"sku": "SKU-1", "price": "10.00"}]}
+        change_request = ChangeRequestField.objects.create(
+            content_type=ContentType.objects.get_for_model(Order),
+            object_id=None,
+            field_name="",
+            change_type=ChangeTypeChoices.CREATE,
+            payload=payload,
+            payload_hash=compute_payload_hash(payload),
+            requested_by=maker,
+        )
+
+        response = client.get(f"/admin/django_approve/changerequestfield/{change_request.pk}/change/")
+        body = response.content.decode()
+
+        assert response.status_code == HTTPStatus.OK
+        assert "SKU-1" in body
+        assert "1 order line" not in body
