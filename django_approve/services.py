@@ -104,6 +104,10 @@ def _touched_row_pks(new_value: dict[str, Any]) -> set[Any]:
     return {row["pk"] for row in new_value.get("changed", [])} | set(new_value.get("removed", []))
 
 
+def _deserialize_row(child_model: type[models.Model], row: dict[str, Any]) -> dict[str, Any]:
+    return deserialize_object(child_model, {name: value for name, value in row.items() if name != "pk"})
+
+
 def _guard_row_set_conflicts(
     rel: ManyToOneRel,
     old_rows: dict[Any, dict[str, Any]],
@@ -147,8 +151,7 @@ def apply_row_set(change_request: ChangeRequestField, obj: models.Model, rel: Ma
 
     for row in changed_rows:
         instance = touched_instances[row["pk"]]
-        kwargs = deserialize_object(child_model, {name: value for name, value in row.items() if name != "pk"})
-        for name, value in kwargs.items():
+        for name, value in _deserialize_row(child_model, row).items():
             setattr(instance, name, value)
         instance.full_clean(exclude=[fk_name])
         instance.save()
@@ -208,7 +211,7 @@ def create_rows(parent: models.Model, rel: ManyToOneRel, rows: list[dict[str, An
     child_model = rel.related_model
     fk_name = rel.field.name
     for row in rows:
-        kwargs = deserialize_object(child_model, {name: value for name, value in row.items() if name != "pk"})
+        kwargs = _deserialize_row(child_model, row)
         kwargs[fk_name] = parent
         instance = child_model(**kwargs)  # pyrefly: ignore [not-callable]
         instance.full_clean(exclude=[fk_name])
