@@ -581,9 +581,12 @@ class ApprovalAdminMixin(_Base):
         return super().log_deletions(request, queryset)
 
     def log_change(self, request, obj, message):  # pyrefly: ignore [bad-override]
-        # When every changed field was diverted, the filtered message is empty and Django
-        # would log its "No fields changed." fallback for an object that was not touched.
-        if getattr(request, "_diverted_field_names", None) and not message:
+        # An empty message here means everything was diverted; Django would otherwise log
+        # its "No fields changed." fallback for an object that was not touched.
+        diverted = getattr(request, "_diverted_field_names", None) or getattr(
+            request, "_diverted_row_set_formsets", None
+        )
+        if diverted and not message:
             return None
         return super().log_change(request, obj, message)
 
@@ -594,14 +597,13 @@ class ApprovalAdminMixin(_Base):
         formsets,
         add=False,  # noqa: FBT002
     ):  # pyrefly: ignore [bad-override]
-        # Django's builder reads `formset.new_objects`, set only by the `formset.save()` a
-        # diverted create never reaches; the message is discarded by `log_addition` anyway.
         if getattr(request, "_approval_diverted", False):
             return []
 
-        # Django builds the change message from form.changed_data regardless of what was
-        # actually persisted, so a diverted (reverted) field would otherwise show as changed.
-        # Hide the diverted names for the duration of the call, then restore them.
+        diverted_formsets = getattr(request, "_diverted_row_set_formsets", None)
+        if diverted_formsets:
+            formsets = [formset for formset in formsets if formset not in diverted_formsets]
+
         diverted = getattr(request, "_diverted_field_names", None)
         if add or not diverted:
             return super().construct_change_message(request, form, formsets, add)
