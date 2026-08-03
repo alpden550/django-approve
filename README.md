@@ -25,9 +25,8 @@ Granularity is per field: one save touching three tracked fields files three
 independent requests, each approved on its own. Creating and deleting whole
 objects can be gated too — per model, via `track_create` / `track_delete` — see
 [Create approval](#create-approval) and [Delete approval](#delete-approval). An
-inline's rows on the parent's form are moderated as one field of the parent —
-see [Row sets](#row-sets). [Screenshots](#screenshots) shows how it looks in
-the admin.
+inline's rows count as one field of the parent — see [Row sets](#row-sets), or
+[Screenshots](#screenshots) for how it looks in the admin.
 
 ## Installation
 
@@ -321,25 +320,22 @@ not as independent objects. The reverse `ForeignKey` becomes a candidate field
 (named by its `related_query_name`, e.g. `orderline`) alongside the parent's
 scalar and `ManyToManyField`s, and you pick it in **Pick tracked fields** the
 same way. It only shows up there if the child model has a registered
-`admin.TabularInline` / `admin.StackedInline` on that parent's `ModelAdmin` —
-nothing to track otherwise.
+`admin.TabularInline` / `admin.StackedInline` on that parent's `ModelAdmin`.
 
 **On create** (`track_create` on), every row typed on the add form travels in
 the create request's `payload` under the row set's field name, regardless of
 whether the row set itself is a tracked field — `track_create` snapshots the
-object whole. On approval the parent and all its rows are created together, in
-one transaction; a row that fails validation rolls back the parent too.
+object whole. On approval the parent and all its rows are created together: a
+row that fails validation rolls back the parent too.
 
-**On change**, only a *tracked* row set is diverted. Editing it — adding,
-changing or deleting rows in the inline — collects the touched rows and files
-one pending request, with `old_value` the full current snapshot of the row set
-and `new_value` the added/changed/removed rows only. A conflict on approval
-(`ConflictError`) is checked per touched row, not the whole set: someone
-editing an unrelated row in the same set between submission and decision isn't
-a conflict. An untracked row set is saved straight to the database, same as
-before. While a row set has a pending request, its inline is frozen (read-only
-fields, no add, no delete) on the parent's form, and the row's own change
-page is frozen too if its `ModelAdmin` also uses the mixin.
+**On change**, only a *tracked* row set is diverted. Adding, changing or
+deleting rows files one pending request, with `old_value` the full current
+snapshot of the row set and `new_value` the added/changed/removed rows only. A
+conflict on approval (`ConflictError`) is checked per touched row, not the
+whole set. An untracked row set is saved straight to the database. While a row
+set has a pending request, its inline is frozen (read-only fields, no add, no
+delete) on the parent's form, and the row's own change page is frozen too if
+its `ModelAdmin` also uses the mixin.
 
 ### Row-set limitations
 
@@ -356,10 +352,9 @@ page is frozen too if its `ModelAdmin` also uses the mixin.
 - An `upload_to` callback on the child model must not depend on the row's own
   pk or its parent's pk — neither exists yet when a create request is filed.
   Same limitation as the parent's own file fields.
-- Deleting the parent isn't blocked by a pending row-set request unless the
-  parent also has `track_delete` on — see [Delete approval](#delete-approval).
-  Without `track_delete`, the parent (and its rows, by cascade) is deleted
-  immediately and the pending request is marked `deleted`.
+- Without `track_delete` on the parent, a pending row-set request does not
+  block deleting it: the parent and its rows go by cascade immediately and the
+  request is marked `deleted`. See [Delete approval](#delete-approval).
 
 ## Delete approval
 
@@ -549,8 +544,8 @@ fields.
 <details>
 <summary>Row sets: inline rows diverted as a single request</summary>
 
-![Pending-approval banner listing a foreign key, a many-to-many and an inline row set, every touched element labelled removed](docs/screenshots/inline_model.png)
-![Reviewer card for a pending row-set request, listing each touched inline row by its field values](docs/screenshots/inline_request.png)
+![Pending-approval banner with each touched element labelled](docs/screenshots/inline_model.png)
+![Reviewer card listing each touched inline row](docs/screenshots/inline_request.png)
 
 </details>
 
