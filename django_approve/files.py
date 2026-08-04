@@ -5,8 +5,11 @@ from django.db.models import Model
 from django.db.models.fields.files import FieldFile, FileField
 
 from django_approve.cons import ChangeTypeChoices
+from django_approve.fields import get_row_set_fields, resolve_row_set_rel
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from django_approve.models import ChangeRequestField
 
 
@@ -45,17 +48,55 @@ def _delete_field_file(model: type[Model], field_name: str, value: Any) -> None:
         field.storage.delete(value)
 
 
+def discard_row_files(
+    model: type[Model],
+    rows: "Iterable[dict[str, Any]]",
+    snapshot: "dict[Any, dict[str, Any]] | None" = None,
+) -> None:
+    """Delete every staged file-field value across a row set's rows.
+
+    A row is serialized whole, so an untouched file value names the live file rather than
+    a staged copy; `snapshot` (the rows as filed, keyed by pk) is what tells the two apart.
+    """
+    by_pk = snapshot or {}
+    for row in rows:
+        live = by_pk.get(row.get("pk"), {})
+        for name, value in row.items():
+            if name != "pk" and value != live.get(name):
+                _delete_field_file(model, name, value)
+
+
 def discard_payload_files(model: type[Model], payload: dict[str, Any] | None) -> None:
-    """Delete every staged file-field value in a create/delete payload."""
+    """Delete every staged file-field value in a create/delete payload, including row sets."""
+    row_set_rels = {name: resolve_row_set_rel(model, name) for name in get_row_set_fields(model)}
     for name, value in (payload or {}).items():
+        rel = row_set_rels.get(name)
+        if rel is not None:
+            discard_row_files(rel.related_model, value or [])
+            continue
         _delete_field_file(model, name, value)
+
+
+def _discard_update_files(model: type[Model], change_request: "ChangeRequestField") -> None:
+    rel = resolve_row_set_rel(model, change_request.field_name)
+    if rel is None:
+        _delete_field_file(model, change_request.field_name, change_request.new_value)
+        return
+    changes = change_request.new_value or {}
+    snapshot = {row["pk"]: row for row in (change_request.old_value or []) if "pk" in row}
+    discard_row_files(
+        rel.related_model,
+        [*changes.get("added", []), *changes.get("changed", [])],
+        snapshot,
+    )
 
 
 def discard_staged_files(change_request: "ChangeRequestField") -> None:
     """Delete files this library staged for a request that is leaving `pending` unapplied.
 
     Only removes files the approval flow itself wrote to storage: an update's
-    `new_value` upload, or every file-field value in a create `payload`. A delete
+    `new_value` upload (or, for a row set, the files staged in its added and
+    changed rows), or every file-field value in a create `payload`. A delete
     request's payload references the live object's files, so it is a no-op — as is
     a request whose model or field no longer resolves.
     """
@@ -67,6 +108,6 @@ def discard_staged_files(change_request: "ChangeRequestField") -> None:
         return
 
     if change_request.change_type == ChangeTypeChoices.UPDATE:
-        _delete_field_file(model, change_request.field_name, change_request.new_value)
+        _discard_update_files(model, change_request)
     elif change_request.change_type == ChangeTypeChoices.CREATE:
         discard_payload_files(model, change_request.payload)

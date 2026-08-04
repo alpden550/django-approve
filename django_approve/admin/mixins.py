@@ -1,6 +1,6 @@
 from collections import Counter
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.contrib import messages
 from django.contrib.admin.actions import delete_selected
@@ -11,13 +11,16 @@ from django.db import IntegrityError, transaction
 from django.db.models import Model
 from django.db.models.fields.files import FileField
 from django.forms.formsets import BaseFormSet
+from django.forms.models import BaseInlineFormSet, _get_foreign_key
 from django.http import HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.fields import (
     get_m2m_fields,
+    get_row_set_fields,
     get_tracked_fields,
+    resolve_row_set_rel,
     tracks_create,
     tracks_delete,
 )
@@ -25,10 +28,12 @@ from django_approve.files import discard_payload_files, stage_file_value
 from django_approve.models import ChangeRequestField
 from django_approve.registry import registry
 from django_approve.serializers import (
+    collect_row_changes,
     compute_payload_hash,
-    resolve_display_value,
+    format_change_rows,
     serialize_m2m_value,
     serialize_object,
+    serialize_row_set,
     serialize_value,
 )
 from django_approve.services import build_create_instance
@@ -87,6 +92,39 @@ class ApprovalAdminMixin(_Base):
     def _locked_fields(self, obj: Model | None) -> set[str]:
         return set(self._pending_qs(obj).values_list("field_name", flat=True))
 
+    def _locked_row_sets(self, obj: Model | None) -> set[str]:
+        """Row-set field names (`rel.name`) with a pending request against `obj`."""
+        if obj is None:
+            return set()
+        row_set_names = set(get_row_set_fields(obj.__class__))
+        return self._locked_fields(obj) & row_set_names
+
+    @staticmethod
+    def _has_pending_parent_lock(field, parent_id) -> bool:
+        related_model = field.related_model
+        rel_name = field.remote_field.name  # pyrefly: ignore [missing-attribute]
+        if rel_name not in get_row_set_fields(related_model):
+            return False
+        return ChangeRequestField.objects.filter(
+            content_type=ContentType.objects.get_for_model(related_model),
+            object_id=parent_id,
+            field_name=rel_name,
+            status=ApprovalStatusChoices.PENDING,
+        ).exists()
+
+    @classmethod
+    def _has_pending_parent_row_set(cls, obj: Model | None) -> bool:
+        """True if `obj` is a row-set child whose parent has a pending request covering it."""
+        if obj is None or obj.pk is None:
+            return False
+        for field in obj.__class__._meta.fields:  # pyrefly: ignore [missing-attribute]
+            if not field.is_relation or not field.many_to_one or field.related_model is None:
+                continue
+            parent_id = getattr(obj, field.attname)
+            if parent_id is not None and cls._has_pending_parent_lock(field, parent_id):
+                return True
+        return False
+
     def _has_pending_delete(self, obj: Model | None) -> bool:
         if obj is None or obj.pk is None:
             return False
@@ -98,15 +136,14 @@ class ApprovalAdminMixin(_Base):
         return self._pending_qs(obj).exclude(change_type=ChangeTypeChoices.DELETE).exists()
 
     def _pending_rows(self, obj: Model | None) -> list[dict[str, object]]:
-        """Pending (non-delete) requests for `obj`, with old/new resolved to display labels."""
+        """Pending (non-delete) requests for `obj`, each as the rows the banner lists."""
         if obj is None:
             return []
         model = obj.__class__
         return [
             {
                 "field_name": cr.field_name,
-                "old_value": resolve_display_value(model, cr.field_name, cr.old_value),
-                "new_value": resolve_display_value(model, cr.field_name, cr.new_value),
+                "rows": format_change_rows(model, cr.field_name, cr.old_value, cr.new_value),
                 "status": cr.get_status_display(),
                 "requested_by": cr.requested_by,
             }
@@ -132,7 +169,7 @@ class ApprovalAdminMixin(_Base):
 
     def get_readonly_fields(self, request, obj=None):
         readonly = list(super().get_readonly_fields(request, obj))
-        if self._has_pending_delete(obj):
+        if self._has_pending_delete(obj) or self._has_pending_parent_row_set(obj):
             frozen = [
                 field.name
                 for field in obj.__class__._meta.concrete_fields  # pyrefly: ignore [missing-attribute]
@@ -140,13 +177,18 @@ class ApprovalAdminMixin(_Base):
             ]
             readonly += [name for name in frozen if name not in readonly]
             return tuple(readonly)
-        readonly += [name for name in sorted(self._locked_fields(obj)) if name not in readonly]
+        # A row-set name (`rel.name`) locks the child inline, not a field of this form —
+        # leaving it in would add a bogus readonly entry to the parent's own change form.
+        row_set_names = set(get_row_set_fields(obj.__class__)) if obj is not None else set()
+        locked = self._locked_fields(obj) - row_set_names
+        readonly += [name for name in sorted(locked) if name not in readonly]
         return tuple(readonly)
 
     def save_model(self, request, obj, form, change) -> None:
         if not change:
             if self._tracks_create(obj.__class__):
-                self._divert_create(request, obj, form)
+                request._approval_diverted = True
+                request._pending_create = (obj, form)
                 return
             super().save_model(request, obj, form, change)
             return
@@ -232,12 +274,60 @@ class ApprovalAdminMixin(_Base):
     def _tracks_delete(model: type[Model]) -> bool:
         return registry.is_registered(model) and tracks_delete(model)
 
-    def _divert_create(self, request, obj, form) -> None:
-        request._approval_diverted = True
+    @staticmethod
+    def _row_set_names_by_child(model: type[Model]) -> dict[tuple[type[Model], str], str]:
+        """Map (child model, FK field name) -> `rel.name`, for matching formsets to payload keys."""
+        names: dict[tuple[type[Model], str], str] = {}
+        for name in get_row_set_fields(model):
+            rel = resolve_row_set_rel(model, name)
+            if rel is not None:
+                names[(rel.related_model, rel.field.name)] = name
+        return names
+
+    @classmethod
+    def _row_set_formsets(cls, model: type[Model], formsets) -> Iterator[tuple[BaseInlineFormSet, str]]:
+        """Yield each formset backing a row set of `model`, paired with that set's `rel.name`.
+
+        A formset without `.fk` (generic inline) backs no row set, and neither does one
+        whose child model and FK don't match a row set of `model`; both are skipped.
+        """
+        row_set_names = cls._row_set_names_by_child(model)
+        for formset in formsets:
+            fk = getattr(formset, "fk", None)
+            if fk is None:
+                continue
+            name = row_set_names.get((formset.model, fk.name))
+            if name is not None:
+                yield formset, name
+
+    @classmethod
+    def _row_set_create_payload(cls, model: type[Model], formsets) -> dict[str, list[dict[str, Any]]]:
+        """Collect every touched row, keyed by `rel.name`, for a create's payload.
+
+        All rows go in regardless of `tracked_fields`: `track_create` already
+        snapshots the object whole.
+        """
+        payload: dict[str, list[dict[str, Any]]] = {}
+        for formset, name in cls._row_set_formsets(model, formsets):
+            deleted_forms = set(formset.deleted_forms)
+            rows = [
+                row_form.instance
+                for row_form in formset.forms
+                if row_form.has_changed() and row_form not in deleted_forms
+            ]
+            payload[name] = serialize_row_set(
+                formset.model,  # pyrefly: ignore [bad-argument-type]
+                rows,
+                fk_name=formset.fk.name,
+            )
+        return payload
+
+    def _divert_create(self, request, obj, form, formsets) -> None:
         m2m_values = {
             name: form.cleaned_data[name] for name in get_m2m_fields(obj.__class__) if name in form.cleaned_data
         }
         payload = serialize_object(obj.__class__, obj, m2m_values=m2m_values)
+        payload.update(self._row_set_create_payload(obj.__class__, formsets))
         try:
             build_create_instance(obj.__class__, payload)
         except (ValidationError, ObjectDoesNotExist) as exc:
@@ -369,19 +459,125 @@ class ApprovalAdminMixin(_Base):
             )
         return actions
 
+    @staticmethod
+    def _inline_fk_name(inline: InlineModelAdmin) -> str | None:
+        fk = _get_foreign_key(inline.parent_model, inline.model, fk_name=inline.fk_name, can_fail=True)
+        return fk.name if fk is not None else None
+
+    @staticmethod
+    def _freeze_inline(inline: InlineModelAdmin) -> None:
+        """Make an inline's formset readonly: no new rows, no deletions, fields shown but not editable."""
+        inline.can_delete = False
+        inline.max_num = 0
+        inline.extra = 0
+        inline.readonly_fields = [  # pyrefly: ignore [read-only]
+            field.name
+            for field in inline.model._meta.fields  # pyrefly: ignore [missing-attribute]
+            if field.editable and not field.primary_key
+        ]
+
     def get_formsets_with_inlines(
         self,
         request,
         obj: Model | None = None,
     ) -> Iterator[tuple[type[BaseFormSet], InlineModelAdmin]]:
         diverts_create = obj is None and self._tracks_create(self.model)
-        for formset_class, inline in super().get_formsets_with_inlines(request, obj):
-            yield (_refuse_inline_rows_on_create(formset_class) if diverts_create else formset_class), inline
+        locked = self._locked_row_sets(obj)
+        row_set_names = self._row_set_names_by_child(self.model)
+
+        for inline in self.get_inline_instances(request, obj):
+            fk_name = self._inline_fk_name(inline)
+            row_set_name = row_set_names.get((inline.model, fk_name)) if fk_name is not None else None
+            if row_set_name is not None and row_set_name in locked:
+                self._freeze_inline(inline)
+
+            formset_class = inline.get_formset(request, obj)
+            refuses = diverts_create and row_set_name is None
+            yield (_refuse_inline_rows_on_create(formset_class) if refuses else formset_class), inline
+
+    @staticmethod
+    def _create_row_set_pending(request, obj, name: str, old_value, new_value) -> bool:
+        """Create a pending request for one touched row set; return False if one already exists.
+
+        Same per-object pending lock as `_create_pending`, keyed by `field_name = rel.name`.
+        """
+        try:
+            with transaction.atomic():
+                change_request = ChangeRequestField.objects.create(
+                    content_type=ContentType.objects.get_for_model(obj.__class__),
+                    object_id=obj.pk,
+                    field_name=name,
+                    change_type=ChangeTypeChoices.UPDATE,
+                    old_value=old_value,
+                    new_value=new_value,
+                    status=ApprovalStatusChoices.PENDING,
+                    requested_by=request.user,
+                )
+        except IntegrityError:
+            return False
+        emit_on_commit(request_created, change_request)
+        return True
+
+    def _divert_one_row_set(self, request, obj, formset, name: str) -> bool | None:
+        """File a pending request for one touched row set; None if nothing on it was touched."""
+        fk = formset.fk
+        touched = collect_row_changes(formset)
+        if not any(touched.values()):
+            return None
+        current_rows = formset.model._default_manager.filter(**{fk.name: obj.pk})
+        old_value = serialize_row_set(formset.model, current_rows, fk_name=fk.name)
+        return self._create_row_set_pending(request, obj, name, old_value, touched)
+
+    def _message_row_set_outcome(self, request, submitted: list[str], conflicted: list[str]) -> None:
+        if submitted:
+            self.message_user(request, f"Submitted for approval: {', '.join(submitted)}")
+        if conflicted:
+            self.message_user(
+                request,
+                f"Already awaiting approval, not resubmitted: {', '.join(conflicted)}",
+                level=messages.WARNING,
+            )
+
+    def _divert_row_sets(self, request, form, formsets) -> set[BaseInlineFormSet]:
+        """Divert every touched, tracked row-set formset to a pending request.
+
+        An untracked row set, or a tracked one nothing was touched on, is left for
+        `save_formset` to write straight to the database. Returns the formsets that
+        were diverted, so `save_formset` can skip re-persisting them directly.
+        """
+        obj = form.instance
+        tracked = set(get_tracked_fields(obj.__class__))
+
+        diverted: set[BaseInlineFormSet] = set()
+        submitted: list[str] = []
+        conflicted: list[str] = []
+        for formset, name in self._row_set_formsets(obj.__class__, formsets):
+            if name not in tracked:
+                continue
+            created = self._divert_one_row_set(request, obj, formset, name)
+            if created is None:
+                continue
+            diverted.add(formset)
+            (submitted if created else conflicted).append(name)
+
+        self._message_row_set_outcome(request, submitted, conflicted)
+        return diverted
 
     def save_related(self, request, form, formsets, change) -> None:
         if getattr(request, "_approval_diverted", False):
+            pending_create = getattr(request, "_pending_create", None)
+            if pending_create is not None:
+                obj, create_form = pending_create
+                self._divert_create(request, obj, create_form, formsets)
             return
+        if change:
+            request._diverted_row_set_formsets = self._divert_row_sets(request, form, formsets)
         super().save_related(request, form, formsets, change)
+
+    def save_formset(self, request, form, formset, change) -> None:
+        if formset in getattr(request, "_diverted_row_set_formsets", ()):
+            return
+        super().save_formset(request, form, formset, change)
 
     def log_addition(self, request, obj, message):  # pyrefly: ignore [bad-override]
         if getattr(request, "_approval_diverted", False):
@@ -394,9 +590,12 @@ class ApprovalAdminMixin(_Base):
         return super().log_deletions(request, queryset)
 
     def log_change(self, request, obj, message):  # pyrefly: ignore [bad-override]
-        # When every changed field was diverted, the filtered message is empty and Django
-        # would log its "No fields changed." fallback for an object that was not touched.
-        if getattr(request, "_diverted_field_names", None) and not message:
+        # An empty message here means everything was diverted; Django would otherwise log
+        # its "No fields changed." fallback for an object that was not touched.
+        diverted = getattr(request, "_diverted_field_names", None) or getattr(
+            request, "_diverted_row_set_formsets", None
+        )
+        if diverted and not message:
             return None
         return super().log_change(request, obj, message)
 
@@ -407,14 +606,15 @@ class ApprovalAdminMixin(_Base):
         formsets,
         add=False,  # noqa: FBT002
     ):  # pyrefly: ignore [bad-override]
-        # Django's builder reads `formset.new_objects`, set only by the `formset.save()` a
-        # diverted create never reaches; the message is discarded by `log_addition` anyway.
         if getattr(request, "_approval_diverted", False):
             return []
 
-        # Django builds the change message from form.changed_data regardless of what was
-        # actually persisted, so a diverted (reverted) field would otherwise show as changed.
-        # Hide the diverted names for the duration of the call, then restore them.
+        # A diverted formset still holds the submitted rows, so Django's builder would log
+        # additions and deletions that were only filed for approval, never written.
+        diverted_formsets = getattr(request, "_diverted_row_set_formsets", None)
+        if diverted_formsets:
+            formsets = [formset for formset in formsets if formset not in diverted_formsets]
+
         diverted = getattr(request, "_diverted_field_names", None)
         if add or not diverted:
             return super().construct_change_message(request, form, formsets, add)

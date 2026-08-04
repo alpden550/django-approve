@@ -662,6 +662,29 @@ a.dja-card--stat:focus-visible .dja-queue-stat__value {
   color: var(--body-quiet-color, #666);
 }
 
+.dja-row {
+  margin: 2px 0;
+}
+
+.dja-row__tag {
+  display: inline-block;
+  min-width: 72px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dja-row__tag--added {
+  color: #2e7d32;
+}
+
+.dja-row__tag--changed {
+  color: #b26a00;
+}
+
+.dja-row__tag--removed {
+  color: #c62828;
+}
+
 .dja-diff__old {
   opacity: 0.6;
 }

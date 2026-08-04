@@ -1,0 +1,28 @@
+<div class="module dja-payload {% if is_pending %}dja-payload--update{% else %}dja-payload--resolved{% endif %}">
+  {% if is_pending %}
+    <h2 class="dja-payload__title">{{ label }} — will be applied when approved</h2>
+  {% else %}
+    <h2 class="dja-payload__title">{{ label }} — {{ status_label|lower }}</h2>
+  {% endif %}
+  <table>
+    <thead>
+      <tr>
+        <th>Change</th>
+        <th>{{ field }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for action, text in rows %}
+        <tr>
+          <th><span class="dja-row__tag dja-row__tag--{{ action }}">{{ action }}</span></th>
+          <td><code>{{ text }}</code></td>
+        </tr>
+      {% empty %}
+        <tr>
+          <th>—</th>
+          <td>Nothing touched</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

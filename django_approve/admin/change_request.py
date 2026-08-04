@@ -17,9 +17,12 @@ from django_approve.admin.filters import AssigneeFilter, TargetModelFilter
 from django_approve.config import conf
 from django_approve.cons import ApprovalStatusChoices, ChangeTypeChoices
 from django_approve.exceptions import ConflictError, SelfApprovalError
+from django_approve.fields import resolve_row_set_rel
 from django_approve.models.change_request import ChangeRequestField
 from django_approve.serializers import (
     describe_change,
+    format_change_rows,
+    format_payload_rows,
     nonempty_items,
     resolve_display_value,
 )
@@ -139,7 +142,10 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
             return {}
         model_cls = obj.target_model
         model = obj.content_type.name if obj.content_type else "object"
-        items = [(name, resolve_display_value(model_cls, name, value)) for name, value in nonempty_items(obj.payload)]
+        items = [
+            (name, resolve_display_value(model_cls, name, value), format_payload_rows(model_cls, name, value))
+            for name, value in nonempty_items(obj.payload)
+        ]
         return {
             "payload_items": items,
             "payload_model": model,
@@ -152,10 +158,12 @@ class ChangeRequestFieldAdmin(admin.ModelAdmin):
         if obj is None or obj.change_type != ChangeTypeChoices.UPDATE:
             return {}
         model_cls = obj.target_model
+        rel = resolve_row_set_rel(model_cls, obj.field_name) if model_cls is not None else None
+        label = rel.related_model._meta.verbose_name_plural if rel is not None else "Field change"
         return {
-            "update_field": obj.field_name,
-            "update_old": resolve_display_value(model_cls, obj.field_name, obj.old_value),
-            "update_new": resolve_display_value(model_cls, obj.field_name, obj.new_value),
+            "change_field": obj.field_name,
+            "change_label": label,
+            "change_rows": format_change_rows(model_cls, obj.field_name, obj.old_value, obj.new_value),
             **ChangeRequestFieldAdmin._status_context(obj),
         }
 

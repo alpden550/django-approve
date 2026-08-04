@@ -24,7 +24,8 @@
 Granularity is per field: one save touching three tracked fields files three
 independent requests, each approved on its own. Creating and deleting whole
 objects can be gated too — per model, via `track_create` / `track_delete` — see
-[Create approval](#create-approval) and [Delete approval](#delete-approval), or
+[Create approval](#create-approval) and [Delete approval](#delete-approval). An
+inline's rows count as one field of the parent — see [Row sets](#row-sets), or
 [Screenshots](#screenshots) for how it looks in the admin.
 
 ## Installation
@@ -306,16 +307,54 @@ can gate creation with an empty tracked-fields list.
 - Pending creates are deduplicated by identical payload across all users
   (`(content_type, payload_hash)` partial-unique lock); different objects are
   independent requests.
-- **Inline rows can't be filed together with the object.** Nothing is written at
-  submit time, so the rows would have no parent to attach to. Filling an inline
-  on the add form fails validation and asks you to submit the object first and
-  add the rows once it is approved — nothing typed is lost, and no request is
-  filed. An inline with `validate_min` therefore makes the model uncreatable
-  through the admin while track create is on.
+- Inline rows are covered too — see [Row sets](#row-sets) below. An inline that
+  is *not* a row set still can't be filed together with the object: filling it
+  on the add form fails validation and asks you to submit the object first.
 
-Inline rows on the **change** form are a different matter: they are written
-straight to the database and approval does not cover them at all, whatever the
-child model's own tracked fields say.
+## Row sets
+
+An inline's child rows on the parent's own admin form — order lines on an
+order, attachments on a ticket — are moderated as **one field of the parent**,
+not as independent objects. The reverse `ForeignKey` becomes a candidate field
+(named by its `related_query_name`, e.g. `orderline`) alongside the parent's
+scalar and `ManyToManyField`s, and you pick it in **Pick tracked fields** the
+same way. It only shows up there if the child model has a registered
+`admin.TabularInline` / `admin.StackedInline` on that parent's `ModelAdmin`.
+
+**On create** (`track_create` on), every row typed on the add form travels in
+the create request's `payload` under the row set's field name, regardless of
+whether the row set itself is a tracked field — `track_create` snapshots the
+object whole. On approval the parent and all its rows are created together: a
+row that fails validation rolls back the parent too.
+
+**On change**, only a *tracked* row set is diverted. Adding, changing or
+deleting rows files one pending request, with `old_value` the full current
+snapshot of the row set and `new_value` the added/changed/removed rows only. A
+conflict on approval (`ConflictError`) is checked per touched row, not the
+whole set. An untracked row set is saved straight to the database. While a row
+set has a pending request, its inline is frozen (read-only fields, no add, no
+delete) on the parent's form, and the row's own change page is frozen too if
+its `ModelAdmin` also uses the mixin.
+
+### Row-set limitations
+
+- Only an inline formset with a `.fk` to the parent qualifies; a generic inline
+  has none, so it is never offered as a trackable field. A custom m2m `through`
+  model does have one — an inline on it can be tracked as a row set even though
+  the `ManyToManyField` itself cannot.
+- A hidden reverse relation (`related_name="+"`), the implicit parent link of
+  multi-table inheritance, or a non-editable `ForeignKey` never become
+  candidates. An inline on one of those is refused on the add form exactly like
+  a generic inline, rather than having its rows dropped.
+- `payload_hash`-based create deduplication now includes row content — two
+  otherwise-identical add-form submissions that typed different rows are
+  independent requests.
+- An `upload_to` callback on the child model must not depend on the row's own
+  pk or its parent's pk — neither exists yet when a create request is filed.
+  Same limitation as the parent's own file fields.
+- Without `track_delete` on the parent, a pending row-set request does not
+  block deleting it: the parent and its rows go by cascade immediately and the
+  request is marked `deleted`. See [Delete approval](#delete-approval).
 
 ## Delete approval
 
@@ -446,9 +485,12 @@ Any concrete, editable field is supported, with four serialization paths:
   `DjangoJSONEncoder` (covers `str` / `int` / `bool`, `Decimal`, `date` /
   `datetime` / `time` / `timedelta`, `UUID`, `JSONField`, …), restored via
   `field.to_python()`.
+- **Reverse `ForeignKey` (row sets)** — an inline's rows, moderated as one
+  field of the parent; see [Row sets](#row-sets).
 
 Not supported: `ManyToManyField`s with a custom (non-auto-created) `through=`
-model — auto-created through tables are supported, see above; and (as for any
+model — auto-created through tables are supported, see above, and the through
+model's own rows can be tracked as a [row set](#row-sets); and (as for any
 tracked field) the primary key, non-editable, and `auto_now` / `auto_now_add`
 fields.
 
@@ -496,6 +538,14 @@ fields.
 
 ![Target change form banner showing demo_fk and demo_m2m diffs resolved to related-object labels](docs/screenshots/pending_fk_m2m.png)
 ![Reviewer diff card for a ManyToMany field resolved to related-object labels](docs/screenshots/approve_m2m.png)
+
+</details>
+
+<details>
+<summary>Row sets: inline rows diverted as a single request</summary>
+
+![Pending-approval banner with each touched element labelled](docs/screenshots/inline_model.png)
+![Reviewer card listing each touched inline row](docs/screenshots/inline_request.png)
 
 </details>
 
