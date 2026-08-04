@@ -307,9 +307,8 @@ can gate creation with an empty tracked-fields list.
 - Pending creates are deduplicated by identical payload across all users
   (`(content_type, payload_hash)` partial-unique lock); different objects are
   independent requests.
-- Inline rows are covered too — see [Row sets](#row-sets) below. A formset
-  without a `.fk` to the parent (a generic inline, or one on a custom
-  `through` model) still can't be filed together with the object: filling it
+- Inline rows are covered too — see [Row sets](#row-sets) below. An inline that
+  is *not* a row set still can't be filed together with the object: filling it
   on the add form fails validation and asks you to submit the object first.
 
 ## Row sets
@@ -345,7 +344,8 @@ its `ModelAdmin` also uses the mixin.
   the `ManyToManyField` itself cannot.
 - A hidden reverse relation (`related_name="+"`), the implicit parent link of
   multi-table inheritance, or a non-editable `ForeignKey` never become
-  candidates.
+  candidates. An inline on one of those is refused on the add form exactly like
+  a generic inline, rather than having its rows dropped.
 - `payload_hash`-based create deduplication now includes row content — two
   otherwise-identical add-form submissions that typed different rows are
   independent requests.

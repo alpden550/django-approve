@@ -55,10 +55,8 @@ def discard_row_files(
 ) -> None:
     """Delete every staged file-field value across a row set's rows.
 
-    A row is serialized whole, so a touched row carries the values of the fields nobody
-    edited too — and for a file field already in storage that value is the live file's
-    name, not a staged copy. `snapshot` (the row set as it was when the request was
-    filed, keyed by pk) tells the two apart: a value the row already had is left alone.
+    A row is serialized whole, so an untouched file value names the live file rather than
+    a staged copy; `snapshot` (the rows as filed, keyed by pk) is what tells the two apart.
     """
     by_pk = snapshot or {}
     for row in rows:

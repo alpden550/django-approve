@@ -487,11 +487,12 @@ class ApprovalAdminMixin(_Base):
 
         for inline in self.get_inline_instances(request, obj):
             fk_name = self._inline_fk_name(inline)
-            if fk_name is not None and row_set_names.get((inline.model, fk_name)) in locked:
+            row_set_name = row_set_names.get((inline.model, fk_name)) if fk_name is not None else None
+            if row_set_name is not None and row_set_name in locked:
                 self._freeze_inline(inline)
 
             formset_class = inline.get_formset(request, obj)
-            refuses = diverts_create and getattr(formset_class, "fk", None) is None
+            refuses = diverts_create and row_set_name is None
             yield (_refuse_inline_rows_on_create(formset_class) if refuses else formset_class), inline
 
     @staticmethod

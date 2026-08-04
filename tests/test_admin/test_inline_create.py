@@ -7,7 +7,12 @@ from mixer.backend.django import mixer
 
 from django_approve.models import ApprovalConfig, ChangeRequestField
 from django_approve.registry import ApprovalRegistry
-from tests.helpers import OrderAdmin, OrderWithGenericInlineAdmin, request_as
+from tests.helpers import (
+    OrderAdmin,
+    OrderWithGenericInlineAdmin,
+    OrderWithNonEditableFkInlineAdmin,
+    request_as,
+)
 from tests.models import Order, OrderComment, OrderLine
 
 
@@ -63,6 +68,26 @@ class TestGenericInlineStillRefusedOnCreate:
 
     def test_blank_extra_rows_do_not_block_the_create(self, generic_order_admin, tracked_order, maker):
         formset = bind_inline_formset(generic_order_admin, request_as(maker), rows=[{"text": ""}] * 3, field="text")
+
+        assert formset.is_valid() is True
+
+
+@pytest.mark.django_db
+class TestNonRowSetFkInlineRefusedOnCreate:
+    """An inline whose FK exists but is not row-set eligible must not silently lose its rows."""
+
+    @pytest.fixture
+    def audit_order_admin(self):
+        return OrderWithNonEditableFkInlineAdmin(Order, AdminSite())
+
+    def test_filled_rows_are_refused_instead_of_silently_dropped(self, audit_order_admin, tracked_order, maker):
+        formset = bind_inline_formset(audit_order_admin, request_as(maker), rows=[{"text": "hi"}], field="text")
+
+        assert formset.is_valid() is False
+        assert any("approv" in str(error).lower() for error in formset.non_form_errors())
+
+    def test_blank_extra_rows_do_not_block_the_create(self, audit_order_admin, tracked_order, maker):
+        formset = bind_inline_formset(audit_order_admin, request_as(maker), rows=[{"text": ""}] * 3, field="text")
 
         assert formset.is_valid() is True
 

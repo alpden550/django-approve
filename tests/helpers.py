@@ -5,7 +5,7 @@ from django.test import RequestFactory
 
 from django_approve.admin.mixins import ApprovalAdminMixin
 from django_approve.cons import ApprovalStatusChoices
-from tests.models import OrderComment, OrderLine
+from tests.models import OrderAudit, OrderComment, OrderLine
 
 S = ApprovalStatusChoices
 
@@ -31,6 +31,16 @@ class OrderLineInline(admin.TabularInline):
 
 class OrderAdmin(ApprovalAdminMixin, admin.ModelAdmin):
     inlines = [OrderLineInline]
+
+
+class OrderAuditInline(admin.TabularInline):
+    model = OrderAudit
+
+
+class OrderWithNonEditableFkInlineAdmin(ApprovalAdminMixin, admin.ModelAdmin):
+    """An inline on a non-editable FK — has `.fk`, but is never a row set, so refused on create."""
+
+    inlines = [OrderAuditInline]
 
 
 class OrderCommentInline(GenericTabularInline):
