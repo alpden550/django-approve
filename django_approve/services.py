@@ -122,34 +122,19 @@ def _guard_row_set_conflicts(
             raise ConflictError(msg)
 
 
-def apply_row_set(change_request: ChangeRequestField, obj: models.Model, rel: ManyToOneRel) -> None:
-    """Apply a row set's touched rows: create the added, update the changed, delete the removed.
-
-    The conflict check only looks at touched rows (`new_value`'s `changed`/`removed` pks) against
-    their `old_value` snapshot — an untouched row edited by someone else since the request was
-    made isn't a conflict.
-    """
+def _apply_touched_rows(
+    rel: ManyToOneRel,
+    obj: models.Model,
+    touched_instances: dict[Any, models.Model],
+    new_value: dict[str, Any],
+) -> None:
     child_model = rel.related_model
     fk_name = rel.field.name
-    old_rows = {row["pk"]: row for row in (change_request.old_value or []) if "pk" in row}
-    new_value: dict[str, Any] = change_request.new_value or {}
-    changed_rows = new_value.get("changed", [])
-    removed_pks = new_value.get("removed", [])
-    touched_pks = _touched_row_pks(new_value)
 
-    touched_instances = {
-        instance.pk: instance
-        for instance in child_model._default_manager.select_for_update().filter(
-            pk__in=touched_pks,
-            **{fk_name: obj.pk},
-        )
-    }
-    _guard_row_set_conflicts(rel, old_rows, touched_instances, touched_pks)
-
-    for pk in removed_pks:
+    for pk in new_value.get("removed", []):
         touched_instances[pk].delete()
 
-    for row in changed_rows:
+    for row in new_value.get("changed", []):
         instance = touched_instances[row["pk"]]
         for name, value in _deserialize_row(child_model, row).items():
             setattr(instance, name, value)
@@ -157,6 +142,36 @@ def apply_row_set(change_request: ChangeRequestField, obj: models.Model, rel: Ma
         instance.save()
 
     create_rows(obj, rel, new_value.get("added", []))
+
+
+def apply_row_set(change_request: ChangeRequestField, obj: models.Model, rel: ManyToOneRel) -> None:
+    """Apply a row set's touched rows: create the added, update the changed, delete the removed.
+
+    The conflict check only looks at touched rows (`new_value`'s `changed`/`removed` pks) against
+    their `old_value` snapshot — an untouched row edited by someone else since the request was
+    made isn't a conflict.
+    """
+    old_rows = {row["pk"]: row for row in (change_request.old_value or []) if "pk" in row}
+    new_value: dict[str, Any] = change_request.new_value or {}
+    touched_pks = _touched_row_pks(new_value)
+
+    touched_instances = {
+        instance.pk: instance
+        for instance in rel.related_model._default_manager.select_for_update().filter(
+            pk__in=touched_pks,
+            **{rel.field.name: obj.pk},
+        )
+    }
+    _guard_row_set_conflicts(rel, old_rows, touched_instances, touched_pks)
+
+    try:
+        _apply_touched_rows(rel, obj, touched_instances, new_value)
+    except ObjectDoesNotExist as exc:
+        msg = f"Row set '{rel.name}' references a target that no longer exists."
+        raise ConflictError(msg) from exc
+    except (ValidationError, IntegrityError) as exc:
+        msg = f"Row set '{rel.name}' could not be applied: {exc}"
+        raise ConflictError(msg) from exc
 
     _log_target_action(change_request, obj, CHANGE, [{"changed": {"fields": [capfirst(rel.name)]}}])
 

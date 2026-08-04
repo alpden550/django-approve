@@ -75,6 +75,38 @@ class TestApplyRowSet:
 
         assert OrderLine.objects.get(pk=touched.pk).sku == "CHANGED"
 
+    def test_an_invalid_added_row_raises_conflict_not_validation_error(self, order):
+        maker = mixer.blend("auth.User")
+        checker = mixer.blend("auth.User")
+        kept = mixer.blend(OrderLine, order=order, sku="KEEP", price="1.00", receipt="")
+        new_value = {
+            "added": [{"sku": "X" * 50, "price": "9.00", "receipt": ""}],
+            "changed": [],
+            "removed": [kept.pk],
+        }
+        cr = _make_request(order, requested_by=maker, old_value=self._snapshot(order), new_value=new_value)
+
+        with pytest.raises(ConflictError):
+            apply_field(change_request=cr, reviewer=checker)
+
+        assert OrderLine.objects.filter(pk=kept.pk).exists()
+
+    def test_an_invalid_changed_row_raises_conflict_not_validation_error(self, order):
+        maker = mixer.blend("auth.User")
+        checker = mixer.blend("auth.User")
+        touched = mixer.blend(OrderLine, order=order, sku="OLD", price="2.00", receipt="")
+        new_value = {
+            "added": [],
+            "changed": [{"pk": touched.pk, "sku": "X" * 50, "price": "5.00", "receipt": ""}],
+            "removed": [],
+        }
+        cr = _make_request(order, requested_by=maker, old_value=self._snapshot(order), new_value=new_value)
+
+        with pytest.raises(ConflictError):
+            apply_field(change_request=cr, reviewer=checker)
+
+        assert OrderLine.objects.get(pk=touched.pk).sku == "OLD"
+
     def test_change_to_a_touched_row_raises_conflict(self, order):
         maker = mixer.blend("auth.User")
         checker = mixer.blend("auth.User")
