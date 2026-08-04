@@ -48,11 +48,23 @@ def _delete_field_file(model: type[Model], field_name: str, value: Any) -> None:
         field.storage.delete(value)
 
 
-def discard_row_files(model: type[Model], rows: "Iterable[dict[str, Any]]") -> None:
-    """Delete every staged file-field value across a row set's rows."""
+def discard_row_files(
+    model: type[Model],
+    rows: "Iterable[dict[str, Any]]",
+    snapshot: "dict[Any, dict[str, Any]] | None" = None,
+) -> None:
+    """Delete every staged file-field value across a row set's rows.
+
+    A row is serialized whole, so a touched row carries the values of the fields nobody
+    edited too — and for a file field already in storage that value is the live file's
+    name, not a staged copy. `snapshot` (the row set as it was when the request was
+    filed, keyed by pk) tells the two apart: a value the row already had is left alone.
+    """
+    by_pk = snapshot or {}
     for row in rows:
+        live = by_pk.get(row.get("pk"), {})
         for name, value in row.items():
-            if name != "pk":
+            if name != "pk" and value != live.get(name):
                 _delete_field_file(model, name, value)
 
 
@@ -73,7 +85,12 @@ def _discard_update_files(model: type[Model], change_request: "ChangeRequestFiel
         _delete_field_file(model, change_request.field_name, change_request.new_value)
         return
     changes = change_request.new_value or {}
-    discard_row_files(rel.related_model, [*changes.get("added", []), *changes.get("changed", [])])
+    snapshot = {row["pk"]: row for row in (change_request.old_value or []) if "pk" in row}
+    discard_row_files(
+        rel.related_model,
+        [*changes.get("added", []), *changes.get("changed", [])],
+        snapshot,
+    )
 
 
 def discard_staged_files(change_request: "ChangeRequestField") -> None:

@@ -103,6 +103,25 @@ class TestDiscardStagedRowSetFiles:
         assert not field.storage.exists(changed)
         assert field.storage.exists(live)
 
+    def test_update_keeps_a_file_the_changed_row_did_not_touch(self):
+        field = self._field()
+        live = field.storage.save("receipts/live.txt", ContentFile(b"live"))
+        cr = self._cr(
+            object_id=1,
+            field_name="orderline",
+            change_type=ChangeTypeChoices.UPDATE,
+            old_value=[{"pk": 7, "sku": "OLD", "receipt": live}],
+            new_value={
+                "added": [],
+                "changed": [{"pk": 7, "sku": "NEW", "receipt": live}],
+                "removed": [],
+            },
+        )
+
+        discard_staged_files(cr)
+
+        assert field.storage.exists(live)
+
     def test_update_with_empty_new_value_does_not_raise(self):
         cr = self._cr(
             object_id=1,

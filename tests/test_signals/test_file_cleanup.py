@@ -1,6 +1,7 @@
 import pytest
 from django.contrib.admin.sites import AdminSite
 from django.contrib.contenttypes.models import ContentType
+from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from mixer.backend.django import mixer
 
@@ -140,6 +141,25 @@ class TestRowSetFileCleanupOnTerminal:
 
         return ChangeRequestField.objects.get(field_name="orderline")
 
+    def _submit_row_sku_update(self, order_admin, maker, receipt: str):
+        order = mixer.blend(Order, number="A-1")
+        line = mixer.blend(OrderLine, order=order, sku="OLD", price="1.00", receipt=receipt)
+        request = request_as(maker)
+        formset = bind_change_formset(
+            order_admin,
+            request,
+            order,
+            rows=[{"id": line.pk, "sku": "NEW", "price": "1.00"}],
+            initial_count=1,
+        )
+        assert formset.is_valid(), formset.errors
+        form = FakeForm([], {})
+        form.instance = order
+
+        order_admin.save_related(request, form, [formset], change=True)
+
+        return ChangeRequestField.objects.get(field_name="orderline")
+
     def test_reject_deletes_files_staged_in_the_rows(
         self, order_admin, change_admin, maker, checker, django_capture_on_commit_callbacks
     ):
@@ -156,3 +176,19 @@ class TestRowSetFileCleanupOnTerminal:
             )
 
         assert not field.storage.exists(staged)
+
+    def test_reject_keeps_the_live_file_of_a_row_edited_elsewhere(
+        self, order_admin, change_admin, maker, checker, django_capture_on_commit_callbacks
+    ):
+        field = OrderLine._meta.get_field("receipt")
+        live = field.storage.save("receipts/live.txt", ContentFile(b"live"))
+        cr = self._submit_row_sku_update(order_admin, maker, receipt=live)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            change_admin.reject(
+                post_request(checker, {"confirm_reject": "1", "decision_note": "no"}),
+                ChangeRequestField.objects.filter(pk=cr.pk),
+            )
+
+        assert field.storage.exists(live)
+        assert OrderLine.objects.get(pk=cr.old_value[0]["pk"]).receipt.name == live
